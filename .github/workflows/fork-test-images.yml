@@ -42,3 +42,54 @@ jobs:
           path: /tmp/sparkyfitness-test-${{ matrix.service }}.tar.gz
           retention-days: 5
           compression-level: 0
+
+  apk:
+    name: Build dev APK
+    runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=\"-Xmx6144m -XX:MaxMetaspaceSize=1024m\" -Dorg.gradle.caching=true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install dependencies and prebuild (dev variant)
+        run: |
+          pnpm install --frozen-lockfile
+          cd SparkyFitnessMobile
+          APP_VARIANT=dev npx expo prebuild --platform android
+          sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx6144m -XX:MaxMetaspaceSize=1024m/' android/gradle.properties
+          sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' android/gradle.properties
+          printf '\norg.gradle.caching=true\norg.gradle.workers.max=2\n' >> android/gradle.properties
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          chmod +x android/gradlew
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-test-${{ hashFiles('**/*.gradle*', '**/gradle-Wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-test-
+      - name: Generate async-storage codegen
+        run: |
+          cd SparkyFitnessMobile/android
+          ./gradlew :react-native-async-storage_async-storage:generateCodegenArtifactsFromSchema
+      - name: Build release APK (template debug signing, stable across builds)
+        run: |
+          cd SparkyFitnessMobile/android
+          ./gradlew :app:assembleRelease --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sparkyfitness-dev-apk
+          path: SparkyFitnessMobile/android/app/build/outputs/apk/release/*.apk
+          retention-days: 5
