@@ -10,6 +10,7 @@ import {
   isWarmupOrDropSetType,
   isWarmupSetType,
   isWeightRampActive,
+  nearestOnMachineStackKg,
   progressOnMachineStackKg,
   resolveExerciseModality,
   scaleSavedWarmupKg,
@@ -875,6 +876,28 @@ export function addWorkoutSetToExercise(
   }
 
   return touchDraft(nextDraft);
+}
+
+/**
+ * On a machine with a weight stack (#3990): every set's weight not yet
+ * lifted, put on the nearest weight the machine has (a weight planned before
+ * the stack was entered, or last time's). Weights already on the stack, and
+ * weights outside it, stay. Returns the same object when nothing changes.
+ */
+export function snapDraftExerciseToMachineStack(
+  exercise: WorkoutPlaybackExerciseDraft
+): WorkoutPlaybackExerciseDraft {
+  const stack = exercise.machine?.weight_stack;
+  if (stack == null) return exercise;
+  let changed = false;
+  const sets = exercise.sets.map((set) => {
+    if (set.completed || set.weight == null || !(set.weight > 0)) return set;
+    const weight = nearestOnMachineStackKg(stack, set.weight);
+    if (weight == null || weight === set.weight) return set;
+    changed = true;
+    return { ...set, weight };
+  });
+  return changed ? { ...exercise, sets } : exercise;
 }
 
 /**

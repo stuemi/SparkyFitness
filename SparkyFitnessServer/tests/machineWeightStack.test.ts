@@ -13,6 +13,7 @@ import {
   machineStackToDraft,
   machineStackWeights,
   machineWeightStackSchema,
+  nearestOnMachineStackKg,
   parseMachineWeightStack,
   progressOnMachineStackKg,
   rampOnMachineStackKg,
@@ -474,5 +475,43 @@ describe('ramps on a machine', () => {
     expect(calculateRampedWeightKg(44, 2, 2.5, 'kg', latPulldown)).toBe(54);
     expect(calculateRampedWeightKg(44, 2, 2.5, 'kg')).toBe(49);
     expect(rampOnMachineStackKg(null, 44, 2, 2.5)).toBeNull();
+  });
+});
+
+describe('weights taken over as they are', () => {
+  it('go to the nearest weight the machine has, the lighter on a tie', () => {
+    expect(nearestOnMachineStackKg(latPulldown, 32)).toBe(34);
+    expect(nearestOnMachineStackKg(latPulldown, 31)).toBe(29);
+    expect(nearestOnMachineStackKg(latPulldown, 31.5)).toBe(29);
+    expect(nearestOnMachineStackKg(latPulldown, 44)).toBe(44);
+  });
+
+  it('stay outside the stack and without one', () => {
+    expect(nearestOnMachineStackKg(latPulldown, 120)).toBe(120);
+    expect(nearestOnMachineStackKg(latPulldown, 2)).toBe(2);
+    expect(nearestOnMachineStackKg(null, 32)).toBeNull();
+  });
+
+  it('make a hold suggest the nearest weight the machine has', () => {
+    const result = evaluateProgression(
+      {
+        progressionMode: 'rep_goal',
+        targetSets: 2,
+        repGoal: 16,
+        incrementType: 'weight',
+        incrementValue: 2.5,
+        weightUnit: 'kg',
+        machineStack: latPulldown,
+      },
+      {
+        baseWeight: 32,
+        sets: [
+          { setNumber: 1, reps: 5, weight: 32 },
+          { setNumber: 2, reps: 5, weight: 32 },
+        ],
+      }
+    );
+    expect(result.status).toBe('MAINTAIN_TARGET');
+    expect(result.suggestedWeight).toBe(34);
   });
 });

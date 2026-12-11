@@ -43,6 +43,7 @@ import {
   type WorkoutPlaybackExerciseDraft,
   applyWeightRampToDraftExercise,
   scaleDraftWarmups,
+  snapDraftExerciseToMachineStack,
   mergeLoadAdjustments,
   decrementRoundFromWorkoutDraft,
   addWorkoutSetToExercise,
@@ -551,9 +552,13 @@ const WorkoutPlaybackPage = ({ ownerId }: { ownerId: string | null }) => {
         saved: WorkoutPlaybackExerciseDraft | undefined
       ) => {
         if (exercise.sets.some((s) => s.completed)) return exercise;
+        // On a machine with a weight stack, weights planned before the stack
+        // was entered (or last time's) go to the nearest one it has (#3990),
+        // before the ramp steps from the first working set.
+        const onStack = snapDraftExerciseToMachineStack(exercise);
         const ramped = isStandard
-          ? applyWeightRampToDraftExercise(exercise, weightUnit)
-          : exercise;
+          ? applyWeightRampToDraftExercise(onStack, weightUnit)
+          : onStack;
         return saved
           ? scaleDraftWarmups(ramped, saved, weightUnit, plateInventory)
           : ramped;

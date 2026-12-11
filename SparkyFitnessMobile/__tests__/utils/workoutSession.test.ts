@@ -5130,6 +5130,39 @@ describe('workoutSession', () => {
             expect(weights(false)).toEqual([42.5, 42.5]);
           });
 
+          it('puts a planned weight the machine lacks on the nearest one', () => {
+            const result = resolveLiveAssumedSetValues(exercise, undefined, {
+              plannedSetValues: {
+                '1': { weight: 32, reps: 8 },
+                '2': { weight: 31, reps: 8 },
+              },
+              exerciseConfigs: { 'ex-1': { machine: machine() } },
+              weightUnit: 'kg',
+            });
+            // 32 lies between 29 and 34 (nearer 34); 31 is nearer 29.
+            expect(result.map((r) => r.weight)).toEqual([34, 29]);
+          });
+
+          it('ramps from the snapped first working set', () => {
+            const sets = [makeSet(1), makeSet(2), makeSet(3)];
+            const result = resolveLiveAssumedSetValues(
+              { id: 'ex-1', sets },
+              undefined,
+              {
+                plannedSetValues: {
+                  '1': { weight: 32, reps: 8 },
+                  '2': { weight: 32, reps: 8 },
+                  '3': { weight: 32, reps: 8 },
+                },
+                exerciseConfigs: {
+                  'ex-1': { ramp_increment: 2.5, machine: machine() },
+                },
+                weightUnit: 'kg',
+              }
+            );
+            expect(result.map((r) => r.weight)).toEqual([34, 39, 44]);
+          });
+
           it('puts each ramp step on the stack', () => {
             const sets = [makeSet(1), makeSet(2), makeSet(3)];
             const result = resolveLiveAssumedSetValues(

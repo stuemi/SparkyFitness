@@ -40,6 +40,7 @@ import {
   isWeightDistanceModality,
   isWeightDurationModality,
   isWeightRampActive,
+  nearestOnMachineStackKg,
   progressOnMachineStackKg,
   resolveExerciseModality,
   setVolumeKg as sharedSetVolumeKg,
@@ -1207,8 +1208,9 @@ export interface AssumedSetOverrides {
   /**
    * The weight stack of the machine the exercise is linked to (#3990). With
    * one, progression goes up to the next weight the machine has, a deload or
-   * lighter day comes down to one, planned warm-ups are lowered to one and
-   * each step of a ramp lands on one.
+   * lighter day comes down to one, planned warm-ups are lowered to one, each
+   * step of a ramp lands on one, and a weight taken over as it is (planned, or
+   * last time's) goes to the nearest one.
    */
   machineStack?: MachineWeightStack | null;
 }
@@ -1449,6 +1451,13 @@ export function resolveAssumedSetValues(
         : sourceWeight;
 
     let weight = adaptedSourceWeight ?? lastEffective[tier].weight;
+    // On a machine with a weight stack (#3990), a weight taken over as it is
+    // (planned, or last time's) goes to the nearest one the machine has;
+    // computed ones are already on it, so this leaves them alone.
+    if (weight != null && weight > 0) {
+      weight =
+        nearestOnMachineStackKg(overrides?.machineStack, weight) ?? weight;
+    }
     const rampStep = rampSteps?.[index] ?? null;
     if (rampStep === 0) {
       rampBaseKg = weight != null && weight > 0 ? weight : null;

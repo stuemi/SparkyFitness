@@ -226,6 +226,27 @@ export function snapToMachineStackKg(
 }
 
 /**
+ * A weight taken over as it is (planned in a preset, or last session's with
+ * no progression due) put on the stack: the nearest weight the machine has,
+ * the lighter one on a tie (32 on 29/34 is 34, 31 is 29). A weight outside
+ * the stack (lighter than its bottom, or heavier than its top, as with extra
+ * plates) is returned unchanged. Null when there is no stack.
+ */
+export function nearestOnMachineStackKg(
+  stack: MachineWeightStack | null | undefined,
+  weightKg: number
+): number | null {
+  const usable = usableStack(stack);
+  if (usable == null || !Number.isFinite(weightKg)) return null;
+  const value = kgToStackUnit(weightKg, usable.unit);
+  const below = weightAtOrBelow(usable.weights, value);
+  const above = weightAtOrAbove(usable.weights, value);
+  if (below == null || above == null) return weightKg;
+  const nearest = above - value < value - below ? above : below;
+  return stackUnitToKg(nearest, usable.unit);
+}
+
+/**
  * One position along the stack from a kg weight: the next heavier weight the
  * machine has (`1`) or the next lighter one (`-1`). A weight between two
  * positions moves to the neighbour on that side. Null when there is no stack

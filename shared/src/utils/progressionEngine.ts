@@ -13,6 +13,7 @@ import {
 } from './adaptiveCoaching.ts';
 import { isWarmupOrDropSetType } from './dropSetCalculator.ts';
 import {
+  nearestOnMachineStackKg,
   progressOnMachineStackKg,
   reduceOnMachineStackKg,
   type MachineWeightStack,
@@ -260,7 +261,47 @@ function failureOutcome(
   };
 }
 
+/**
+ * Statuses whose suggested weight the engine works out itself (and already
+ * puts on a machine's stack); every other status suggests the last weight
+ * taken over as it is.
+ */
+const COMPUTED_WEIGHT_STATUSES: ReadonlySet<string> = new Set([
+  'PROGRESSION_WEIGHT_INCREASE',
+  'PROGRESSION_BONUS_INCREASE',
+  'DELOAD',
+  'FIRST_SESSION',
+]);
+
+/**
+ * The next session's suggestion from the last one. On a machine with a
+ * weight stack (#3990) the suggested weight is always one the machine has: an
+ * increase goes up to it, a deload comes down to it, and a weight kept as it
+ * was goes to the nearest one (`nearestOnMachineStackKg`).
+ */
 export function evaluateProgression(
+  config: ExerciseProgressionConfig,
+  lastPerformance?: LastExercisePerformance | null
+): ProgressionEvaluationResult {
+  const result = evaluateProgressionOnPlates(config, lastPerformance);
+  if (
+    config.machineStack == null ||
+    COMPUTED_WEIGHT_STATUSES.has(result.status) ||
+    !(result.suggestedWeight > 0)
+  ) {
+    return result;
+  }
+  const unit = config.weightUnit ?? 'kg';
+  const onStack = nearestOnMachineStackKg(
+    config.machineStack,
+    unitToKg(result.suggestedWeight, unit)
+  );
+  return onStack == null
+    ? result
+    : { ...result, suggestedWeight: kgToUnit(onStack, unit) };
+}
+
+function evaluateProgressionOnPlates(
   config: ExerciseProgressionConfig,
   lastPerformance?: LastExercisePerformance | null
 ): ProgressionEvaluationResult {
