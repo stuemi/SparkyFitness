@@ -19,7 +19,7 @@ Keep a list of the machines at your gym, with the number printed on each machine
 Most machines can only be set to the weights on their stack, for example 4 kg steps from 4 to 24 kg and then 5 kg steps up to 109 kg. Enter that stack on the machine, and suggestions for exercises linked to it use only weights the machine has.
 
 - **Unit:** kg or lb, as printed on the machine. It can differ from the unit you log in.
-- **Ranges:** one row per part of the stack, each with **From**, **Step** and **To** (for example _4, 4, 24_ and _29, 5, 109_). The top of a range always counts, even when the steps don't land on it. A range of one weight needs no step. A stack can have up to 6 ranges and 200 positions.
+- **Ranges:** one row per part of the stack, each with **From**, **Step** and **To** (for example _4, 4, 24_ and _29, 5, 109_). A range has to end on one of its steps (start plus whole steps); otherwise the form names the two ends that would fit, so a typing error shows at once. A machine with an odd top plate gets that weight as a range of its own, with the same From and To. A range of one weight needs no step. A stack can have up to 6 ranges and 200 positions.
 - **Add-on weights:** small weights you can put on top of any position, such as a 2.5 kg plate on a magnet. Up to 3; every combination counts.
 
 Under the fields the form lists the first weights, the heaviest one and how many weights there are, so a typing error shows at once. Leave the stack empty to keep the plate steps as before.

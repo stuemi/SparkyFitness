@@ -60,9 +60,39 @@ const SCALE = 10 ** MACHINE_STACK_DECIMALS;
 const toUnits = (weight: number) => Math.round(weight * SCALE);
 
 /**
- * The pin positions of one range: `from`, then every `step` up to `to`. The
- * top of the range is a position even when the steps do not land on it
- * exactly (a stack that ends on an odd top plate).
+ * Whether a range ends on one of its own steps: `to` is `from` plus a whole
+ * number of `step`s (or equals `from`, a range of one weight). An end the
+ * steps miss is refused rather than added as an extra position, so a typing
+ * error shows instead of becoming a weight the machine does not have; an odd
+ * top plate is entered as a range of its own.
+ */
+export function isMachineStackRangeAligned(range: MachineStackRange): boolean {
+  const from = toUnits(range.from);
+  const to = toUnits(range.to);
+  const step = toUnits(range.step);
+  if (from === to) return true;
+  return step > 0 && to > from && (to - from) % step === 0;
+}
+
+/**
+ * The two ends a range could have with its start and step: the last step at
+ * or under the typed end, and the next one above it. Null for a range with no
+ * usable step or one that ends below its start.
+ */
+export function machineStackRangeEnds(
+  range: MachineStackRange
+): { below: number; above: number } | null {
+  const from = toUnits(range.from);
+  const to = toUnits(range.to);
+  const step = toUnits(range.step);
+  if (!(step > 0) || to < from) return null;
+  const below = from + Math.floor((to - from) / step) * step;
+  return { below: below / SCALE, above: (below + step) / SCALE };
+}
+
+/**
+ * The pin positions of one range: `from`, then every `step` up to `to`.
+ * Steps past `to` are never added (see `isMachineStackRangeAligned`).
  */
 function rangePositions(range: MachineStackRange): number[] {
   const from = toUnits(range.from);
@@ -75,7 +105,6 @@ function rangePositions(range: MachineStackRange): number[] {
     positions.push(value);
     if (positions.length > MACHINE_STACK_POSITIONS_MAX) break;
   }
-  if (positions[positions.length - 1] !== to) positions.push(to);
   return positions;
 }
 

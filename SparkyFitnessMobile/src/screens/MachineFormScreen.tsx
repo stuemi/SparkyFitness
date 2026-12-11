@@ -82,7 +82,11 @@ const MachineForm: React.FC<{
       preferences?.default_weight_unit === 'lbs' ? 'lbs' : 'kg'
     )
   );
-  const { stack, issue: stackIssue } = machineStackFromDraft(stackDraft);
+  const {
+    stack,
+    issue: stackIssue,
+    rangeEnd: stackRangeEnd,
+  } = machineStackFromDraft(stackDraft);
 
   const nameMissing = name.trim() === '';
   const isSaving =
@@ -258,6 +262,7 @@ const MachineForm: React.FC<{
         onChange={setStackDraft}
         stack={stack}
         issue={stackIssue}
+        rangeEnd={stackRangeEnd}
       />
 
       <Button

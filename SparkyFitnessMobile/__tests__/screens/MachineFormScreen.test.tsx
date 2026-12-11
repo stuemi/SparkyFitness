@@ -254,6 +254,22 @@ describe('MachineFormScreen (#3990)', () => {
     );
   });
 
+  it('does not save a range whose end its steps miss (#3990)', () => {
+    renderScreen();
+    fireEvent.changeText(screen.getByLabelText('Name'), 'Chest press');
+    fireEvent.press(screen.getByText('+ Add range'));
+    fireEvent.changeText(screen.getByLabelText('Range 1: From'), '4');
+    fireEvent.changeText(screen.getByLabelText('Range 1: Step'), '4');
+    fireEvent.changeText(screen.getByLabelText('Range 1: To'), '99');
+    expect(
+      screen.getByText(
+        'Range 1 does not end on one of its steps. End it at 96 or 100 kg, or enter an odd top weight as a range of its own.'
+      )
+    ).toBeTruthy();
+    fireEvent.press(screen.getByText('Save'));
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
   it('does not save a weight stack with a range left half filled', () => {
     renderScreen();
     fireEvent.changeText(screen.getByLabelText('Name'), 'Lat pulldown');

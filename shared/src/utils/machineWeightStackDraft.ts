@@ -1,10 +1,12 @@
 import { machineWeightStackSchema } from '../schemas/api/GymMachines.api.zod.ts';
 import {
+  isMachineStackRangeAligned,
   isValidMachineStackWeight,
   MACHINE_STACK_POSITIONS_MAX,
   MACHINE_STACK_STEP_MIN,
   MACHINE_STACK_WEIGHT_MAX,
   machineStackPositionCount,
+  machineStackRangeEnds,
   machineStackWeights,
   type MachineStackRange,
   type MachineWeightStack,
@@ -33,11 +35,20 @@ export interface MachineStackDraft {
  * misses a field, or add-ons were typed without a range. `invalid`: a field
  * is not a weight (not a number, under `MACHINE_STACK_STEP_MIN`, over
  * `MACHINE_STACK_WEIGHT_MAX` or more than three decimals). `range_order`: a
- * range ends below its start. `too_many_positions`: more than
- * `MACHINE_STACK_POSITIONS_MAX` positions.
+ * range ends below its start. `range_end`: a range's end is not its start
+ * plus whole steps (`rangeEnd` names the two ends that would fit).
+ * `too_many_positions`: more than `MACHINE_STACK_POSITIONS_MAX` positions.
  */
 export type MachineStackDraftIssue =
-  'incomplete' | 'invalid' | 'range_order' | 'too_many_positions';
+  'incomplete' | 'invalid' | 'range_order' | 'range_end' | 'too_many_positions';
+
+/** A range whose end its steps miss, with the two ends that would fit. */
+export interface MachineStackRangeEndHint {
+  /** The range's position in the draft (0-based). */
+  index: number;
+  below: number;
+  above: number;
+}
 
 const blank = (value: string) => value.trim() === '';
 
@@ -80,6 +91,7 @@ function draftWeight(text: string): number {
 export function machineStackFromDraft(draft: MachineStackDraft): {
   stack: MachineWeightStack | null;
   issue: MachineStackDraftIssue | null;
+  rangeEnd?: MachineStackRangeEndHint;
 } {
   const rows = draft.ranges.filter(
     (row) => !(blank(row.from) && blank(row.step) && blank(row.to))
@@ -91,7 +103,8 @@ export function machineStackFromDraft(draft: MachineStackDraft): {
       : { stack: null, issue: 'incomplete' };
   }
   const ranges: MachineStackRange[] = [];
-  for (const row of rows) {
+  for (const [index, row] of draft.ranges.entries()) {
+    if (!rows.includes(row)) continue;
     if (blank(row.from) || blank(row.to)) {
       return { stack: null, issue: 'incomplete' };
     }
@@ -109,7 +122,16 @@ export function machineStackFromDraft(draft: MachineStackDraft): {
     if (blank(row.step)) return { stack: null, issue: 'incomplete' };
     const step = draftWeight(row.step);
     if (Number.isNaN(step)) return { stack: null, issue: 'invalid' };
-    ranges.push({ from, step, to });
+    const range = { from, step, to };
+    if (!isMachineStackRangeAligned(range)) {
+      const ends = machineStackRangeEnds(range);
+      return {
+        stack: null,
+        issue: 'range_end',
+        ...(ends != null ? { rangeEnd: { index, ...ends } } : {}),
+      };
+    }
+    ranges.push(range);
   }
   const addOns = addOnTexts.map(draftWeight);
   if (addOns.some(Number.isNaN)) return { stack: null, issue: 'invalid' };

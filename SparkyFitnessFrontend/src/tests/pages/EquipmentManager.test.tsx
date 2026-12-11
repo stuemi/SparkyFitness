@@ -374,6 +374,31 @@ describe('Shoes page', () => {
         );
       });
 
+      it('blocks a range whose end its steps miss and names the ends that fit', () => {
+        renderWithClient(<EquipmentManager />);
+        fireEvent.click(screen.getByRole('button', { name: 'Add machine' }));
+        fireEvent.change(screen.getByLabelText('Name'), {
+          target: { value: 'Chest press' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Add range' }));
+        fireEvent.change(screen.getByLabelText('Range 1: From'), {
+          target: { value: '4' },
+        });
+        fireEvent.change(screen.getByLabelText('Range 1: Step'), {
+          target: { value: '4' },
+        });
+        fireEvent.change(screen.getByLabelText('Range 1: To'), {
+          target: { value: '99' },
+        });
+        expect(screen.getByRole('alert').textContent).toBe(
+          'Range 1 does not end on one of its steps. End it at 96 or 100 kg, or enter an odd top weight as a range of its own.'
+        );
+        expect(
+          (screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement)
+            .disabled
+        ).toBe(true);
+      });
+
       it('blocks saving a weight stack with a range left half filled', () => {
         renderWithClient(<EquipmentManager />);
         fireEvent.click(screen.getByRole('button', { name: 'Add machine' }));

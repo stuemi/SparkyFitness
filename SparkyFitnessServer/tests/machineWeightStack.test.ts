@@ -6,6 +6,7 @@ import {
   calculateWarmupSets,
   evaluateProgression,
   hasMachineStack,
+  isMachineStackRangeAligned,
   machineStackFromDraft,
   machineStackPositionCount,
   machineStackPreview,
@@ -71,14 +72,26 @@ describe('machineStackWeights', () => {
     ).toEqual([10, 11, 12, 13]);
   });
 
-  it('keeps the top of a range whose steps do not land on it', () => {
-    expect(
-      machineStackWeights({
-        unit: 'kg',
-        ranges: [{ from: 10, step: 10, to: 25 }],
-        add_ons: [],
-      })
-    ).toEqual([10, 20, 25]);
+  it('never adds an end the steps miss as a weight', () => {
+    const missed: MachineWeightStack = {
+      unit: 'kg',
+      ranges: [{ from: 10, step: 10, to: 25 }],
+      add_ons: [],
+    };
+    expect(machineStackWeights(missed)).toEqual([10, 20]);
+    expect(isMachineStackRangeAligned(missed.ranges[0]!)).toBe(false);
+    expect(machineWeightStackSchema.safeParse(missed).success).toBe(false);
+    // An odd top plate is a range of its own.
+    const oddTop: MachineWeightStack = {
+      unit: 'kg',
+      ranges: [
+        { from: 10, step: 10, to: 20 },
+        { from: 25, step: 25, to: 25 },
+      ],
+      add_ons: [],
+    };
+    expect(machineWeightStackSchema.safeParse(oddTop).success).toBe(true);
+    expect(machineStackWeights(oddTop)).toEqual([10, 20, 25]);
   });
 
   it('lists a weight two ranges share once, without float noise', () => {
@@ -361,6 +374,25 @@ describe('machine stack drafts', () => {
       machineStackFromDraft(draft([{ from: '50', step: '', to: '50' }])).stack
         ?.ranges
     ).toEqual([{ from: 50, step: 50, to: 50 }]);
+  });
+
+  it('names the ends that fit when a range misses its end', () => {
+    expect(
+      machineStackFromDraft(
+        draft([
+          { from: '', step: '', to: '' },
+          { from: '4', step: '4', to: '99' },
+        ])
+      )
+    ).toEqual({
+      stack: null,
+      issue: 'range_end',
+      rangeEnd: { index: 1, below: 96, above: 100 },
+    });
+    expect(
+      machineStackFromDraft(draft([{ from: '29', step: '12', to: '188' }]))
+        .rangeEnd
+    ).toEqual({ index: 0, below: 185, above: 197 });
   });
 
   it('names what is wrong', () => {

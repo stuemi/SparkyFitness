@@ -171,6 +171,7 @@ describe('Gym machine routes (v2)', () => {
       stack({ ranges: [{ from: 1, step: 0.1, to: 100 }] }),
       stack({ add_ons: [1, 2, 3, 4] }),
       stack({ unit: 'stones' }),
+      stack({ ranges: [{ from: 4, step: 4, to: 99 }] }),
     ];
     for (const body of bad) {
       const res = await request(app).post('/api/v2/gym-machines').send(body);

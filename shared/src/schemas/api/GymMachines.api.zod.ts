@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  isMachineStackRangeAligned,
   isValidMachineStackWeight,
   MACHINE_STACK_ADD_ONS_MAX,
   MACHINE_STACK_DECIMALS,
@@ -44,6 +45,10 @@ export const machineStackRangeSchema = z
   })
   .refine((range) => range.to >= range.from, {
     message: 'A range must not end below where it starts',
+    path: ['to'],
+  })
+  .refine(isMachineStackRangeAligned, {
+    message: 'A range must end on one of its steps (start plus whole steps)',
     path: ['to'],
   });
 

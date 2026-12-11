@@ -70,7 +70,11 @@ export const MachineFormDialog: React.FC<MachineFormDialogProps> = ({
   const [stackDraft, setStackDraft] = useState<MachineStackDraft>(() =>
     machineStackToDraft(null, defaultStackUnit)
   );
-  const { stack, issue: stackIssue } = machineStackFromDraft(stackDraft);
+  const {
+    stack,
+    issue: stackIssue,
+    rangeEnd: stackRangeEnd,
+  } = machineStackFromDraft(stackDraft);
 
   // Each opening is its own editing session; a slow save from an earlier
   // session must not close the dialog while another machine is being edited.
@@ -202,6 +206,7 @@ export const MachineFormDialog: React.FC<MachineFormDialogProps> = ({
             onChange={setStackDraft}
             stack={stack}
             issue={stackIssue}
+            rangeEnd={stackRangeEnd}
           />
 
           <DialogFooter>

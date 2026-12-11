@@ -8,6 +8,7 @@ import {
   type MachineStackDraft,
   type MachineStackDraftIssue,
   type MachineStackRangeDraft,
+  type MachineStackRangeEndHint,
   type MachineWeightStack,
 } from '@workspace/shared';
 import { Button } from '@/components/ui/button';
@@ -20,6 +21,8 @@ interface MachineWeightStackFieldsProps {
   /** The stack the draft reads as, for the preview; null when none or not valid. */
   stack: MachineWeightStack | null;
   issue: MachineStackDraftIssue | null;
+  /** For a `range_end` issue: the range and the two ends that would fit. */
+  rangeEnd?: MachineStackRangeEndHint;
 }
 
 const EMPTY_RANGE: MachineStackRangeDraft = { from: '', step: '', to: '' };
@@ -31,7 +34,7 @@ const EMPTY_RANGE: MachineStackRangeDraft = { from: '', step: '', to: '' };
  */
 export const MachineWeightStackFields: React.FC<
   MachineWeightStackFieldsProps
-> = ({ draft, onChange, stack, issue }) => {
+> = ({ draft, onChange, stack, issue, rangeEnd }) => {
   const { t, i18n } = useTranslation();
   const numberFormat = new Intl.NumberFormat(i18n.language, {
     maximumFractionDigits: 3,
@@ -77,6 +80,23 @@ export const MachineWeightStackFields: React.FC<
         return t(
           'machines.stack.issueRangeOrder',
           'A range cannot end below where it starts.'
+        );
+      case 'range_end':
+        if (rangeEnd != null) {
+          return t(
+            'machines.stack.issueRangeEnd',
+            'Range {{number}} does not end on one of its steps. End it at {{below}} or {{above}} {{unit}}, or enter an odd top weight as a range of its own.',
+            {
+              number: rangeEnd.index + 1,
+              below: numberFormat.format(rangeEnd.below),
+              above: numberFormat.format(rangeEnd.above),
+              unit: unitLabel,
+            }
+          );
+        }
+        return t(
+          'machines.stack.issueInvalid',
+          'Enter each weight as a number above 0.'
         );
       case 'too_many_positions':
         return t(
