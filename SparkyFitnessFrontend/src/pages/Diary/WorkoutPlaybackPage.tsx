@@ -26,6 +26,7 @@ import {
   distributeProgressionReps,
   evaluateProgression,
   inventoryConfigFrom,
+  progressOnMachineStackKg,
   type CompletedSetHistory,
   type ExerciseProgressionConfig,
   type LastExercisePerformance,
@@ -417,6 +418,9 @@ const WorkoutPlaybackPage = ({ ownerId }: { ownerId: string | null }) => {
                 amrapBonusReps: exercise.amrap_bonus_reps ?? null,
                 amrapBonusMultiplier: exercise.amrap_bonus_multiplier ?? null,
                 weightUnit: progressionUnit,
+                // A linked machine's weight stack (#3990): suggestions land
+                // on weights the machine has.
+                machineStack: exercise.machine?.weight_stack ?? null,
               };
 
               const progression = evaluateProgression(config, lastPerf);
@@ -447,7 +451,8 @@ const WorkoutPlaybackPage = ({ ownerId }: { ownerId: string | null }) => {
                       weight: applyDeloadFactorKg(
                         previousKg,
                         loadFactor,
-                        progressionUnit
+                        progressionUnit,
+                        config.machineStack
                       ),
                     };
                   }),
@@ -481,7 +486,13 @@ const WorkoutPlaybackPage = ({ ownerId }: { ownerId: string | null }) => {
                             (progression.incrementMultiplier ?? 1),
                         weightUnit
                       );
-                      return { ...s, weight: targetKg };
+                      // On a machine, up to the next weight it has (#3990).
+                      const onStack = progressOnMachineStackKg(
+                        config.machineStack,
+                        targetKg,
+                        weightToKgLocal(previousWeightInDisplayUnit, weightUnit)
+                      );
+                      return { ...s, weight: onStack ?? targetKg };
                     }),
                   };
                 }

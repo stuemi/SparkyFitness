@@ -5060,6 +5060,95 @@ describe('workoutSession', () => {
           expect(result.map((r) => r.weight)).toEqual([102.5, 102.5]);
         });
 
+        describe('on a machine with a weight stack (#3990)', () => {
+          // 4 kg steps from 4 to 24, then 5 kg steps up to 109.
+          const machine = (add_ons: number[] = []) => ({
+            id: 'machine-1',
+            name: 'Lat pulldown',
+            label: null,
+            brand: null,
+            notes: null,
+            weight_stack: {
+              unit: 'kg' as const,
+              ranges: [
+                { from: 4, step: 4, to: 24 },
+                { from: 29, step: 5, to: 109 },
+              ],
+              add_ons,
+            },
+          });
+          const progression = {
+            progression_mode: 'rep_goal' as const,
+            rep_goal: 16,
+            increment_type: 'weight' as const,
+            increment_value: 2.5,
+          };
+
+          it('raises the progression to the next weight the machine has', () => {
+            const sources = (add_ons?: number[]) => ({
+              plannedSetValues: {},
+              exerciseConfigs: {
+                'ex-1': { ...progression, machine: machine(add_ons) },
+              },
+              weightUnit: 'kg' as const,
+            });
+            const history = [prev(44, 8), prev(44, 8)];
+            expect(
+              resolveLiveAssumedSetValues(exercise, history, sources()).map(
+                (r) => r.weight
+              )
+            ).toEqual([49, 49]);
+            // The 2.5 kg add-on makes 46.5 a weight the machine has.
+            expect(
+              resolveLiveAssumedSetValues(
+                exercise,
+                history,
+                sources([2.5])
+              ).map((r) => r.weight)
+            ).toEqual([46.5, 46.5]);
+          });
+
+          it('lowers a deload to a weight the machine has', () => {
+            const config = {
+              ...progression,
+              failures_allowed: 0,
+              deload_percent: 10,
+            };
+            const history = [prev(49, 5), prev(49, 5)];
+            const weights = (withMachine: boolean) =>
+              resolveLiveAssumedSetValues(exercise, history, {
+                plannedSetValues: {},
+                exerciseConfigs: {
+                  'ex-1': withMachine
+                    ? { ...config, machine: machine() }
+                    : config,
+                },
+                weightUnit: 'kg',
+              }).map((r) => r.weight);
+            // 49 less 10% is 44.1: the machine's 44, not the plate step 42.5.
+            expect(weights(true)).toEqual([44, 44]);
+            expect(weights(false)).toEqual([42.5, 42.5]);
+          });
+
+          it('keeps plate steps for a machine without a stack', () => {
+            const result = resolveLiveAssumedSetValues(
+              exercise,
+              [prev(44, 8), prev(44, 8)],
+              {
+                plannedSetValues: {},
+                exerciseConfigs: {
+                  'ex-1': {
+                    ...progression,
+                    machine: { ...machine(), weight_stack: null },
+                  },
+                },
+                weightUnit: 'kg',
+              }
+            );
+            expect(result.map((r) => r.weight)).toEqual([46.5, 46.5]);
+          });
+        });
+
         it('shows a preferred plan instead of the progression bump (#3417)', () => {
           const sources = {
             exerciseConfigs: {

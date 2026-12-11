@@ -333,6 +333,65 @@ describe('Shoes page', () => {
         expect(mockDeleteMachineImage).not.toHaveBeenCalled();
       });
 
+      it('saves a weight stack and previews its weights', async () => {
+        renderWithClient(<EquipmentManager />);
+        fireEvent.click(screen.getByRole('button', { name: 'Add machine' }));
+        fireEvent.change(screen.getByLabelText('Name'), {
+          target: { value: 'Lat pulldown' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Add range' }));
+        fireEvent.change(screen.getByLabelText('Range 1: From'), {
+          target: { value: '4' },
+        });
+        fireEvent.change(screen.getByLabelText('Range 1: Step'), {
+          target: { value: '4' },
+        });
+        fireEvent.change(screen.getByLabelText('Range 1: To'), {
+          target: { value: '24' },
+        });
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Add add-on weight' })
+        );
+        fireEvent.change(screen.getByLabelText('Add-on weight 1'), {
+          target: { value: '2.5' },
+        });
+        expect(screen.getByTestId('machine-stack-preview').textContent).toBe(
+          '4 · 6.5 · 8 · 10.5 · 12 · 14.5 … 26.5 kg · 12 weights'
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() =>
+          expect(mockCreateMachine).toHaveBeenCalledWith(
+            expect.objectContaining({
+              name: 'Lat pulldown',
+              weight_stack: {
+                unit: 'kg',
+                ranges: [{ from: 4, step: 4, to: 24 }],
+                add_ons: [2.5],
+              },
+            })
+          )
+        );
+      });
+
+      it('blocks saving a weight stack with a range left half filled', () => {
+        renderWithClient(<EquipmentManager />);
+        fireEvent.click(screen.getByRole('button', { name: 'Add machine' }));
+        fireEvent.change(screen.getByLabelText('Name'), {
+          target: { value: 'Lat pulldown' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Add range' }));
+        fireEvent.change(screen.getByLabelText('Range 1: From'), {
+          target: { value: '4' },
+        });
+        expect(screen.getByRole('alert').textContent).toMatch(
+          /Fill in from, step and to/
+        );
+        expect(
+          (screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement)
+            .disabled
+        ).toBe(true);
+      });
+
       it('shows no reorder controls for the single machine photo', () => {
         renderWithClient(<EquipmentManager />);
         fireEvent.click(screen.getByRole('button', { name: 'Add machine' }));

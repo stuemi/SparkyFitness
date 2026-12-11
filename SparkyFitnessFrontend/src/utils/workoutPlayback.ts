@@ -10,6 +10,7 @@ import {
   isWarmupOrDropSetType,
   isWarmupSetType,
   isWeightRampActive,
+  progressOnMachineStackKg,
   resolveExerciseModality,
   scaleSavedWarmupKg,
   setsDurationMinutes,
@@ -1002,6 +1003,8 @@ export function scaleDraftWarmups(
       ? DEFAULT_WARMUP_DUMBBELL_ROUNDING[unit]
       : DEFAULT_WARMUP_PLATE_ROUNDING[unit],
     barWeightKg: warmupBarWeightKg(exercise.equipment, inventory),
+    // On a machine with a weight stack (#3990), warm-ups land on its weights.
+    machineStack: exercise.machine?.weight_stack ?? null,
   };
   const savedWorkingKg = saved.sets[workingIndex]?.weight;
   const workingKg = exercise.sets[workingIndex]?.weight;
@@ -1213,10 +1216,22 @@ export function adaptDraftExerciseSets(
     if (set.completed || isWarmupSet(set.set_type)) return set;
     if (set.weight == null || set.weight <= 0) return set;
     let weightKg = set.weight;
+    const machineStack = exercise.machine?.weight_stack ?? null;
     if (addIncrementKg != null && addIncrementKg > 0) {
-      weightKg += addIncrementKg;
+      // On a machine, up to the next weight it has (#3990).
+      weightKg =
+        progressOnMachineStackKg(
+          machineStack,
+          weightKg + addIncrementKg,
+          weightKg
+        ) ?? weightKg + addIncrementKg;
     }
-    weightKg = applyAdaptiveLoadFactorKg(weightKg, adjustment.loadFactor, unit);
+    weightKg = applyAdaptiveLoadFactorKg(
+      weightKg,
+      adjustment.loadFactor,
+      unit,
+      machineStack
+    );
     if (weightKg === set.weight) return set;
     changed = true;
     return { ...set, weight: weightKg };
