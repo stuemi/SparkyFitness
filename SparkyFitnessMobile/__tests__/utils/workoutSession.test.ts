@@ -5130,6 +5130,27 @@ describe('workoutSession', () => {
             expect(weights(false)).toEqual([42.5, 42.5]);
           });
 
+          it('puts each ramp step on the stack', () => {
+            const sets = [makeSet(1), makeSet(2), makeSet(3)];
+            const result = resolveLiveAssumedSetValues(
+              { id: 'ex-1', sets },
+              undefined,
+              {
+                plannedSetValues: {
+                  '1': { weight: 44, reps: 8 },
+                  '2': { weight: 44, reps: 8 },
+                  '3': { weight: 44, reps: 8 },
+                },
+                exerciseConfigs: {
+                  'ex-1': { ramp_increment: 2.5, machine: machine() },
+                },
+                weightUnit: 'kg',
+              }
+            );
+            // 44, then 46.5 up to 49, then one position past it: 54.
+            expect(result.map((r) => r.weight)).toEqual([44, 49, 54]);
+          });
+
           it('keeps plate steps for a machine without a stack', () => {
             const result = resolveLiveAssumedSetValues(
               exercise,

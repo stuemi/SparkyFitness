@@ -812,7 +812,8 @@ function nextRampedWeight(
     base,
     step,
     ramp,
-    weightUnit === 'kg' ? 'kg' : 'lbs'
+    weightUnit === 'kg' ? 'kg' : 'lbs',
+    exercise.machine?.weight_stack
   );
 }
 
@@ -905,7 +906,14 @@ export function applyWeightRampToDraftExercise(
     if (step == null || step === 0 || set.completed) {
       return set;
     }
-    const weight = calculateRampedWeightKg(baseWeight, step, ramp, unit);
+    // On a machine with a weight stack, each step lands on its weights (#3990).
+    const weight = calculateRampedWeightKg(
+      baseWeight,
+      step,
+      ramp,
+      unit,
+      exercise.machine?.weight_stack
+    );
     if (weight === set.weight) {
       return set;
     }

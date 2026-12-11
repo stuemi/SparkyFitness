@@ -114,7 +114,7 @@ export async function createGymMachine(
         data.label ?? null,
         data.brand ?? null,
         data.notes ?? null,
-        data.weight_stack == null ? null : JSON.stringify(data.weight_stack),
+        data.weight_stack ? JSON.stringify(data.weight_stack) : null,
         actor,
       ]
     );
@@ -157,7 +157,7 @@ export async function updateGymMachine(
         data.notes !== undefined,
         data.notes ?? null,
         data.weight_stack !== undefined,
-        data.weight_stack == null ? null : JSON.stringify(data.weight_stack),
+        data.weight_stack ? JSON.stringify(data.weight_stack) : null,
         authenticatedUserId ?? userId,
       ]
     );

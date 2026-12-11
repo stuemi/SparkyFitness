@@ -1207,7 +1207,8 @@ export interface AssumedSetOverrides {
   /**
    * The weight stack of the machine the exercise is linked to (#3990). With
    * one, progression goes up to the next weight the machine has, a deload or
-   * lighter day comes down to one, and planned warm-ups are lowered to one.
+   * lighter day comes down to one, planned warm-ups are lowered to one and
+   * each step of a ramp lands on one.
    */
   machineStack?: MachineWeightStack | null;
 }
@@ -1460,7 +1461,8 @@ export function resolveAssumedSetValues(
         rampBaseKg,
         rampStep,
         rampIncrementKg,
-        overrides?.weightUnit ?? 'kg'
+        overrides?.weightUnit ?? 'kg',
+        overrides?.machineStack
       );
     }
 

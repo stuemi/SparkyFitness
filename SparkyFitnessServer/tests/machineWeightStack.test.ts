@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyAdaptiveLoadFactorKg,
   applyDeloadFactorKg,
+  calculateRampedWeightKg,
   calculateWarmupSets,
   evaluateProgression,
   hasMachineStack,
@@ -13,6 +14,7 @@ import {
   machineWeightStackSchema,
   parseMachineWeightStack,
   progressOnMachineStackKg,
+  rampOnMachineStackKg,
   reduceOnMachineStackKg,
   scaleSavedWarmupKg,
   snapToMachineStackKg,
@@ -413,5 +415,32 @@ describe('machine stack drafts', () => {
         add_ons: [],
       })
     ).toEqual({ head: [5, 10, 15], last: null, count: 3 });
+  });
+});
+
+describe('ramps on a machine', () => {
+  it('puts each step on the stack, at least one position past the last', () => {
+    // +2.5 kg per set from 44: 46.5 rises to 49, 49 would repeat, so 54.
+    expect(
+      [0, 1, 2].map((step) => rampOnMachineStackKg(latPulldown, 44, step, 2.5))
+    ).toEqual([44, 49, 54]);
+    // With the add-on plate 46.5 is a weight the machine has.
+    expect(
+      [1, 2].map((step) => rampOnMachineStackKg(latWithAddOn, 44, step, 2.5))
+    ).toEqual([46.5, 49]);
+  });
+
+  it('ramps down onto the stack and holds at the end of it', () => {
+    expect(
+      [1, 2].map((step) => rampOnMachineStackKg(latPulldown, 49, step, -2.5))
+    ).toEqual([44, 39]);
+    expect(rampOnMachineStackKg(latPulldown, 109, 2, 5)).toBe(109);
+    expect(rampOnMachineStackKg(latPulldown, 4, 1, -2)).toBe(4);
+  });
+
+  it('is what the ramp helper uses when a stack is given', () => {
+    expect(calculateRampedWeightKg(44, 2, 2.5, 'kg', latPulldown)).toBe(54);
+    expect(calculateRampedWeightKg(44, 2, 2.5, 'kg')).toBe(49);
+    expect(rampOnMachineStackKg(null, 44, 2, 2.5)).toBeNull();
   });
 });

@@ -26,12 +26,13 @@ Under the fields the form lists the first weights, the heaviest one and how many
 
 What changes for an exercise linked to a machine with a stack:
 
-|                                              | Without a stack               | With a stack                                                         |
-| -------------------------------------------- | ----------------------------- | -------------------------------------------------------------------- |
-| Progression (last weight plus the increment) | 40 + 2.5 = 42.5               | Raised to the next weight the machine has: 45                        |
-| Deload and lighter days                      | Rounded down to 2.5 kg / 5 lb | Lowered to a weight the machine has, at least one position lighter   |
-| Warm-up calculator and saved warm-ups        | Rounded to your warm-up step  | Lowered to a weight the machine has, always under the working weight |
-| **−** / **+** in the mobile focus view       | One warm-up step              | One position along the stack                                         |
+|                                              | Without a stack               | With a stack                                                                                |
+| -------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------- |
+| Progression (last weight plus the increment) | 40 + 2.5 = 42.5               | Raised to the next weight the machine has: 45                                               |
+| Deload and lighter days                      | Rounded down to 2.5 kg / 5 lb | Lowered to a weight the machine has, at least one position lighter                          |
+| Warm-up calculator and saved warm-ups        | Rounded to your warm-up step  | Lowered to a weight the machine has, always under the working weight                        |
+| **−** / **+** in the mobile focus view       | One warm-up step              | One position along the stack                                                                |
+| Per-set ramp (each set heavier or lighter)   | 44, 46.5, 49                  | Each set on a weight the machine has, at least one position past the set before: 44, 49, 54 |
 
 Rounding up for progression is deliberate: with coarse steps, rounding to the nearest weight could keep a lift from ever going up. At the top of the stack the top weight is suggested. Weights you type yourself are never changed.
 

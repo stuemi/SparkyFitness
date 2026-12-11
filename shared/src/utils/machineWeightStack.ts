@@ -260,3 +260,39 @@ export function reduceOnMachineStackKg(
   if (oneLighter == null) return weightKg;
   return target == null ? oneLighter : Math.min(target, oneLighter);
 }
+
+/**
+ * A within-session ramp on a machine: the weight `stepIndex` steps after the
+ * base set, each step put on the stack (up for a rising ramp, down for a
+ * falling one) and at least one position past the step before it, so a ramp
+ * finer than the stack still climbs (44, 49, 54 for +2.5 on 5 kg steps)
+ * instead of repeating a weight. At the end of the stack the ramp holds. Step
+ * 0 returns the base unchanged. Null when there is no stack.
+ */
+export function rampOnMachineStackKg(
+  stack: MachineWeightStack | null | undefined,
+  baseWeightKg: number,
+  stepIndex: number,
+  rampIncrementKg: number
+): number | null {
+  if (!hasMachineStack(stack)) return null;
+  if (stepIndex <= 0 || !(rampIncrementKg !== 0)) return baseWeightKg;
+  const rising = rampIncrementKg > 0;
+  let previous = baseWeightKg;
+  for (let step = 1; step <= stepIndex; step += 1) {
+    const snapped = snapToMachineStackKg(
+      stack,
+      baseWeightKg + step * rampIncrementKg,
+      rising ? 'up' : 'down'
+    );
+    const moved =
+      snapped != null &&
+      (rising ? snapped > previous + 0.005 : snapped < previous - 0.005);
+    const next = moved
+      ? snapped
+      : stepAlongMachineStackKg(stack, previous, rising ? 1 : -1);
+    if (next == null) break;
+    previous = next;
+  }
+  return previous;
+}

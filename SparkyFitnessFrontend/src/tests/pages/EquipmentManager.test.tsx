@@ -206,6 +206,7 @@ describe('Shoes page', () => {
       brand: 'gym80',
       notes: 'Seat 4, low grip',
       image_url: null,
+      weight_stack: null,
       preset_count: 2,
       created_at: '2026-12-01T00:00:00.000Z',
       updated_at: '2026-12-01T00:00:00.000Z',
