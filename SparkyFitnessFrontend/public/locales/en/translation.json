@@ -10915,6 +10915,7 @@
     "failedToSavePhoto": "Failed to save the photo.",
     "stack": {
       "title": "Weight stack",
+      "span": "{{lightest}}–{{heaviest}} {{unit}}",
       "hint": "The weights printed on the machine. Suggestions for exercises linked to this machine then use only these weights.",
       "unitKg": "kg",
       "unitLb": "lb",

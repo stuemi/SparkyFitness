@@ -8688,6 +8688,7 @@
     "settingsHint": "Saved on the machine, so every workout that uses it shows the change.",
     "stack": {
       "title": "Weight stack",
+      "span": "Stack {{lightest}}–{{heaviest}} {{unit}}",
       "hint": "The weights printed on the machine. Suggestions for exercises linked to this machine then use only these weights.",
       "from": "From",
       "step": "Step",

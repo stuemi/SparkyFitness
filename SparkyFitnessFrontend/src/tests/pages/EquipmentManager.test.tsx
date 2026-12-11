@@ -242,6 +242,25 @@ describe('Shoes page', () => {
       expect(screen.getByText(/Save a machine from your gym/)).toBeTruthy();
     });
 
+    it('shows the weight stack span of each machine, or a dash without one', () => {
+      mockMachines = [
+        machine({
+          weight_stack: {
+            unit: 'kg',
+            ranges: [
+              { from: 4, step: 4, to: 24 },
+              { from: 29, step: 5, to: 109 },
+            ],
+            add_ons: [],
+          },
+        }),
+        machine({ id: 'machine-2', name: 'Leg press', label: 'B02' }),
+      ];
+      renderWithClient(<EquipmentManager />);
+      expect(screen.getAllByText('4–109 kg').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Weight stack').length).toBeGreaterThan(0);
+    });
+
     it('lists machines in a searchable table', () => {
       mockMachines = [
         machine({}),

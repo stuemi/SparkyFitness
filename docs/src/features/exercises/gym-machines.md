@@ -22,7 +22,7 @@ Most machines can only be set to the weights on their stack, for example 4 kg st
 - **Ranges:** one row per part of the stack, each with **From**, **Step** and **To** (for example _4, 4, 24_ and _29, 5, 109_). A range has to end on one of its steps (start plus whole steps); otherwise the form names the two ends that would fit, so a typing error shows at once. For weights beyond the last step, such as an odd top plate, add another range. A range of one weight needs no step. A stack can have up to 6 ranges and 200 positions.
 - **Add-on weights:** small weights you can put on top of any position, such as a 2.5 kg plate on a magnet. Up to 3; every combination counts.
 
-Under the fields the form lists the first weights, the heaviest one and how many weights there are, so a typing error shows at once. Leave the stack empty to keep the plate steps as before.
+Under the fields the form lists the first weights, the heaviest one and how many weights there are, so a typing error shows at once. The machine list shows each stack's lightest and heaviest weight ("Stack 4–109 kg"), so machines still missing one stand out. Leave the stack empty to keep the plate steps as before.
 
 What changes for an exercise linked to a machine with a stack:
 

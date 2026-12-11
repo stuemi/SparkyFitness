@@ -148,6 +148,24 @@ export function machineStackWeights(stack: MachineWeightStack): number[] {
   return [...weights].sort((a, b) => a - b).map((units) => units / SCALE);
 }
 
+/**
+ * The lightest and heaviest weight a stack gives (add-ons included), in its
+ * own unit, for a one-line summary in machine lists. Null without a usable
+ * stack.
+ */
+export function machineStackSpan(
+  stack: MachineWeightStack | null | undefined
+): { lightest: number; heaviest: number; unit: PlateUnit } | null {
+  if (stack == null) return null;
+  const weights = machineStackWeights(stack);
+  if (weights.length === 0) return null;
+  return {
+    lightest: weights[0]!,
+    heaviest: weights[weights.length - 1]!,
+    unit: stack.unit,
+  };
+}
+
 /** A stack that gives at least one weight, or null. */
 function usableStack(
   stack: MachineWeightStack | null | undefined
