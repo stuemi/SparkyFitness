@@ -9,6 +9,7 @@ import {
   type MachineStackDraftIssue,
   type MachineStackRangeDraft,
   type MachineStackRangeEndHint,
+  type MachineStackRangeOverlapHint,
   type MachineWeightStack,
 } from '@workspace/shared';
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,8 @@ interface MachineWeightStackFieldsProps {
   issue: MachineStackDraftIssue | null;
   /** For a `range_end` issue: the range and the two ends that would fit. */
   rangeEnd?: MachineStackRangeEndHint;
+  /** For a `range_overlap` issue: the two ranges that share weights. */
+  rangeOverlap?: MachineStackRangeOverlapHint;
 }
 
 const EMPTY_RANGE: MachineStackRangeDraft = { from: '', step: '', to: '' };
@@ -34,7 +37,7 @@ const EMPTY_RANGE: MachineStackRangeDraft = { from: '', step: '', to: '' };
  */
 export const MachineWeightStackFields: React.FC<
   MachineWeightStackFieldsProps
-> = ({ draft, onChange, stack, issue, rangeEnd }) => {
+> = ({ draft, onChange, stack, issue, rangeEnd, rangeOverlap }) => {
   const { t, i18n } = useTranslation();
   const numberFormat = new Intl.NumberFormat(i18n.language, {
     maximumFractionDigits: 3,
@@ -91,6 +94,21 @@ export const MachineWeightStackFields: React.FC<
               below: numberFormat.format(rangeEnd.below),
               above: numberFormat.format(rangeEnd.above),
               unit: unitLabel,
+            }
+          );
+        }
+        return t(
+          'machines.stack.issueInvalid',
+          'Enter each weight as a number above 0.'
+        );
+      case 'range_overlap':
+        if (rangeOverlap != null) {
+          return t(
+            'machines.stack.issueRangeOverlap',
+            'Ranges {{first}} and {{second}} overlap. Each range has to start above the end of the one below it.',
+            {
+              first: rangeOverlap.first + 1,
+              second: rangeOverlap.second + 1,
             }
           );
         }

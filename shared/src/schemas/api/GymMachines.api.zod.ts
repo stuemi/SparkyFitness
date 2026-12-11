@@ -8,6 +8,7 @@ import {
   MACHINE_STACK_RANGES_MAX,
   MACHINE_STACK_STEP_MIN,
   MACHINE_STACK_WEIGHT_MAX,
+  machineStackOverlap,
   machineStackPositionCount,
   type MachineWeightStack,
 } from '../../utils/machineWeightStack.ts';
@@ -69,6 +70,10 @@ export const machineWeightStackSchema: z.ZodType<
     add_ons: z
       .array(stackWeightSchema(MACHINE_STACK_STEP_MIN))
       .max(MACHINE_STACK_ADD_ONS_MAX),
+  })
+  .refine((stack) => machineStackOverlap(stack.ranges) == null, {
+    message: 'Ranges must not overlap',
+    path: ['ranges'],
   })
   .refine(
     (stack) =>

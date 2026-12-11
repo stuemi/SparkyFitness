@@ -6,8 +6,10 @@ import {
   MACHINE_STACK_STEP_MIN,
   MACHINE_STACK_WEIGHT_MAX,
   machineStackPositionCount,
+  machineStackOverlap,
   machineStackRangeEnds,
   machineStackWeights,
+  sortMachineStackRanges,
   type MachineStackRange,
   type MachineWeightStack,
 } from './machineWeightStack.ts';
@@ -37,10 +39,22 @@ export interface MachineStackDraft {
  * `MACHINE_STACK_WEIGHT_MAX` or more than three decimals). `range_order`: a
  * range ends below its start. `range_end`: a range's end is not its start
  * plus whole steps (`rangeEnd` names the two ends that would fit).
+ * `range_overlap`: two ranges share weights (`rangeOverlap` names them).
  * `too_many_positions`: more than `MACHINE_STACK_POSITIONS_MAX` positions.
  */
 export type MachineStackDraftIssue =
-  'incomplete' | 'invalid' | 'range_order' | 'range_end' | 'too_many_positions';
+  | 'incomplete'
+  | 'invalid'
+  | 'range_order'
+  | 'range_end'
+  | 'range_overlap'
+  | 'too_many_positions';
+
+/** Two ranges that share weights, by their position in the draft (0-based). */
+export interface MachineStackRangeOverlapHint {
+  first: number;
+  second: number;
+}
 
 /** A range whose end its steps miss, with the two ends that would fit. */
 export interface MachineStackRangeEndHint {
@@ -87,11 +101,14 @@ function draftWeight(text: string): number {
  * The stack a draft describes. Rows left completely empty are ignored; a
  * draft with nothing typed is no stack (null, no issue), which clears a
  * saved one. A range with one weight (start equal to end) needs no step.
+ * The stack's ranges are ordered by their start, whatever order they were
+ * typed in, so a saved stack reads lightest range first.
  */
 export function machineStackFromDraft(draft: MachineStackDraft): {
   stack: MachineWeightStack | null;
   issue: MachineStackDraftIssue | null;
   rangeEnd?: MachineStackRangeEndHint;
+  rangeOverlap?: MachineStackRangeOverlapHint;
 } {
   const rows = draft.ranges.filter(
     (row) => !(blank(row.from) && blank(row.step) && blank(row.to))
@@ -103,6 +120,8 @@ export function machineStackFromDraft(draft: MachineStackDraft): {
       : { stack: null, issue: 'incomplete' };
   }
   const ranges: MachineStackRange[] = [];
+  // Each range's position in the draft, to name it in an overlap.
+  const draftIndexes: number[] = [];
   for (const [index, row] of draft.ranges.entries()) {
     if (!rows.includes(row)) continue;
     if (blank(row.from) || blank(row.to)) {
@@ -117,6 +136,7 @@ export function machineStackFromDraft(draft: MachineStackDraft): {
     // One weight: the step is never used, so any typed step is ignored.
     if (from === to) {
       ranges.push({ from, step: from, to });
+      draftIndexes.push(index);
       continue;
     }
     if (blank(row.step)) return { stack: null, issue: 'incomplete' };
@@ -132,6 +152,18 @@ export function machineStackFromDraft(draft: MachineStackDraft): {
       };
     }
     ranges.push(range);
+    draftIndexes.push(index);
+  }
+  const overlap = machineStackOverlap(ranges);
+  if (overlap != null) {
+    return {
+      stack: null,
+      issue: 'range_overlap',
+      rangeOverlap: {
+        first: draftIndexes[overlap[0]]!,
+        second: draftIndexes[overlap[1]]!,
+      },
+    };
   }
   const addOns = addOnTexts.map(draftWeight);
   if (addOns.some(Number.isNaN)) return { stack: null, issue: 'invalid' };
@@ -140,7 +172,7 @@ export function machineStackFromDraft(draft: MachineStackDraft): {
   }
   const parsed = machineWeightStackSchema.safeParse({
     unit: draft.unit,
-    ranges,
+    ranges: sortMachineStackRanges(ranges),
     add_ons: addOns,
   });
   return parsed.success

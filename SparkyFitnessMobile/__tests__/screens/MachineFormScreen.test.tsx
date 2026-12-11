@@ -270,6 +270,26 @@ describe('MachineFormScreen (#3990)', () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
+  it('does not save overlapping ranges (#3990)', () => {
+    renderScreen();
+    fireEvent.changeText(screen.getByLabelText('Name'), 'Chest press');
+    fireEvent.press(screen.getByText('+ Add range'));
+    fireEvent.changeText(screen.getByLabelText('Range 1: From'), '20');
+    fireEvent.changeText(screen.getByLabelText('Range 1: Step'), '5');
+    fireEvent.changeText(screen.getByLabelText('Range 1: To'), '100');
+    fireEvent.press(screen.getByText('+ Add range'));
+    fireEvent.changeText(screen.getByLabelText('Range 2: From'), '4');
+    fireEvent.changeText(screen.getByLabelText('Range 2: Step'), '4');
+    fireEvent.changeText(screen.getByLabelText('Range 2: To'), '24');
+    expect(
+      screen.getByText(
+        'Ranges 1 and 2 overlap. Each range has to start above the end of the one below it.'
+      )
+    ).toBeTruthy();
+    fireEvent.press(screen.getByText('Save'));
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
   it('does not save a weight stack with a range left half filled', () => {
     renderScreen();
     fireEvent.changeText(screen.getByLabelText('Name'), 'Lat pulldown');

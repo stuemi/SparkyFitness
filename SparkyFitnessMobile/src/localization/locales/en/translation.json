@@ -8704,6 +8704,7 @@
       "issueIncomplete": "Fill in from, step and to for each range (a single weight needs no step).",
       "issueRangeOrder": "A range cannot end below where it starts.",
       "issueRangeEnd": "Range {{number}} does not end on one of its steps. End it at {{below}} or {{above}} {{unit}}. For weights beyond that, add another range.",
+      "issueRangeOverlap": "Ranges {{first}} and {{second}} overlap. Each range has to start above the end of the one below it.",
       "issueTooMany": "That is more positions than a stack can have. Check the step.",
       "issueInvalid": "Enter each weight as a number above 0.",
       "preview_one": "{{weights}} {{unit}} · {{count}} weight",

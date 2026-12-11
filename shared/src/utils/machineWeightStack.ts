@@ -91,6 +91,37 @@ export function machineStackRangeEnds(
 }
 
 /**
+ * The first two ranges that overlap, as their indexes in `ranges` (lower
+ * index first), or null. Taken in order of their start, each range has to
+ * start above the end of the one before it: no machine has two ranges
+ * sharing weights, so an overlap (touching ends included) is a typing error.
+ */
+export function machineStackOverlap(
+  ranges: readonly MachineStackRange[]
+): [number, number] | null {
+  const order = ranges
+    .map((range, index) => ({ range, index }))
+    .sort((a, b) => toUnits(a.range.from) - toUnits(b.range.from));
+  for (let i = 1; i < order.length; i += 1) {
+    const before = order[i - 1]!;
+    const current = order[i]!;
+    if (toUnits(current.range.from) <= toUnits(before.range.to)) {
+      return before.index < current.index
+        ? [before.index, current.index]
+        : [current.index, before.index];
+    }
+  }
+  return null;
+}
+
+/** The ranges ordered by their start, lightest first. */
+export function sortMachineStackRanges(
+  ranges: readonly MachineStackRange[]
+): MachineStackRange[] {
+  return [...ranges].sort((a, b) => toUnits(a.from) - toUnits(b.from));
+}
+
+/**
  * The pin positions of one range: `from`, then every `step` up to `to`.
  * Steps past `to` are never added (see `isMachineStackRangeAligned`).
  */

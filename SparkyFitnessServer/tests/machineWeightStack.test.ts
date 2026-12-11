@@ -8,6 +8,7 @@ import {
   hasMachineStack,
   isMachineStackRangeAligned,
   machineStackFromDraft,
+  machineStackOverlap,
   machineStackPositionCount,
   machineStackPreview,
   machineStackToDraft,
@@ -513,5 +514,66 @@ describe('weights taken over as they are', () => {
     );
     expect(result.status).toBe('MAINTAIN_TARGET');
     expect(result.suggestedWeight).toBe(34);
+  });
+});
+
+describe('overlapping ranges', () => {
+  const draft = (ranges: { from: string; step: string; to: string }[]) => ({
+    unit: 'kg' as const,
+    ranges,
+    addOns: [],
+  });
+
+  it('are refused, touching ends included, and named', () => {
+    expect(
+      machineStackOverlap([
+        { from: 20, step: 5, to: 100 },
+        { from: 4, step: 4, to: 24 },
+      ])
+    ).toEqual([0, 1]);
+    expect(
+      machineStackOverlap([
+        { from: 4, step: 4, to: 24 },
+        { from: 24, step: 5, to: 99 },
+      ])
+    ).toEqual([0, 1]);
+    expect(machineStackOverlap(latPulldown.ranges)).toBeNull();
+    expect(
+      machineWeightStackSchema.safeParse({
+        unit: 'kg',
+        ranges: [
+          { from: 4, step: 4, to: 24 },
+          { from: 20, step: 5, to: 100 },
+        ],
+        add_ons: [],
+      }).success
+    ).toBe(false);
+    expect(
+      machineStackFromDraft(
+        draft([
+          { from: '20', step: '5', to: '100' },
+          { from: '', step: '', to: '' },
+          { from: '4', step: '4', to: '24' },
+        ])
+      )
+    ).toEqual({
+      stack: null,
+      issue: 'range_overlap',
+      rangeOverlap: { first: 0, second: 2 },
+    });
+  });
+
+  it('are saved lightest first, whatever order they were typed in', () => {
+    expect(
+      machineStackFromDraft(
+        draft([
+          { from: '20', step: '5', to: '100' },
+          { from: '4', step: '4', to: '16' },
+        ])
+      ).stack?.ranges
+    ).toEqual([
+      { from: 4, step: 4, to: 16 },
+      { from: 20, step: 5, to: 100 },
+    ]);
   });
 });

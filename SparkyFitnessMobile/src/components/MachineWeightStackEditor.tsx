@@ -10,6 +10,7 @@ import {
   type MachineStackDraftIssue,
   type MachineStackRangeDraft,
   type MachineStackRangeEndHint,
+  type MachineStackRangeOverlapHint,
   type MachineWeightStack,
 } from '@workspace/shared';
 
@@ -27,6 +28,8 @@ interface Props {
   issue: MachineStackDraftIssue | null;
   /** For a `range_end` issue: the range and the two ends that would fit. */
   rangeEnd?: MachineStackRangeEndHint;
+  /** For a `range_overlap` issue: the two ranges that share weights. */
+  rangeOverlap?: MachineStackRangeOverlapHint;
 }
 
 const EMPTY_RANGE: MachineStackRangeDraft = { from: '', step: '', to: '' };
@@ -42,6 +45,7 @@ const MachineWeightStackEditor: React.FC<Props> = ({
   stack,
   issue,
   rangeEnd,
+  rangeOverlap,
 }) => {
   const { t } = useTranslation();
   const [textMuted, accentPrimary] = useCSSVariable([
@@ -247,14 +251,21 @@ const MachineWeightStackEditor: React.FC<Props> = ({
                     above: formatWeight(rangeEnd.above),
                     unit: unitLabel,
                   })
-                : issue === 'too_many_positions'
-                  ? t('machines.stack.issueTooMany', {
+                : issue === 'range_overlap' && rangeOverlap != null
+                  ? t('machines.stack.issueRangeOverlap', {
                       defaultValue:
-                        'That is more positions than a stack can have. Check the step.',
+                        'Ranges {{first}} and {{second}} overlap. Each range has to start above the end of the one below it.',
+                      first: rangeOverlap.first + 1,
+                      second: rangeOverlap.second + 1,
                     })
-                  : t('machines.stack.issueInvalid', {
-                      defaultValue: 'Enter each weight as a number above 0.',
-                    })}
+                  : issue === 'too_many_positions'
+                    ? t('machines.stack.issueTooMany', {
+                        defaultValue:
+                          'That is more positions than a stack can have. Check the step.',
+                      })
+                    : t('machines.stack.issueInvalid', {
+                        defaultValue: 'Enter each weight as a number above 0.',
+                      })}
         </Text>
       ) : preview != null ? (
         <Text

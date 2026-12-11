@@ -74,6 +74,7 @@ export const MachineFormDialog: React.FC<MachineFormDialogProps> = ({
     stack,
     issue: stackIssue,
     rangeEnd: stackRangeEnd,
+    rangeOverlap: stackRangeOverlap,
   } = machineStackFromDraft(stackDraft);
 
   // Each opening is its own editing session; a slow save from an earlier
@@ -207,6 +208,7 @@ export const MachineFormDialog: React.FC<MachineFormDialogProps> = ({
             stack={stack}
             issue={stackIssue}
             rangeEnd={stackRangeEnd}
+            rangeOverlap={stackRangeOverlap}
           />
 
           <DialogFooter>

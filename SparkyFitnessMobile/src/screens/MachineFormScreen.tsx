@@ -86,6 +86,7 @@ const MachineForm: React.FC<{
     stack,
     issue: stackIssue,
     rangeEnd: stackRangeEnd,
+    rangeOverlap: stackRangeOverlap,
   } = machineStackFromDraft(stackDraft);
 
   const nameMissing = name.trim() === '';
@@ -263,6 +264,7 @@ const MachineForm: React.FC<{
         stack={stack}
         issue={stackIssue}
         rangeEnd={stackRangeEnd}
+        rangeOverlap={stackRangeOverlap}
       />
 
       <Button
