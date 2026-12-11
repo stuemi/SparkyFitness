@@ -85,7 +85,7 @@ export const MachineWeightStackFields: React.FC<
         if (rangeEnd != null) {
           return t(
             'machines.stack.issueRangeEnd',
-            'Range {{number}} does not end on one of its steps. End it at {{below}} or {{above}} {{unit}}, or enter an odd top weight as a range of its own.',
+            'Range {{number}} does not end on one of its steps. End it at {{below}} or {{above}} {{unit}}. For weights beyond that, add another range.',
             {
               number: rangeEnd.index + 1,
               below: numberFormat.format(rangeEnd.below),

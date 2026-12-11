@@ -63,8 +63,8 @@ const toUnits = (weight: number) => Math.round(weight * SCALE);
  * Whether a range ends on one of its own steps: `to` is `from` plus a whole
  * number of `step`s (or equals `from`, a range of one weight). An end the
  * steps miss is refused rather than added as an extra position, so a typing
- * error shows instead of becoming a weight the machine does not have; an odd
- * top plate is entered as a range of its own.
+ * error shows instead of becoming a weight the machine does not have; weights
+ * beyond the last step go in another range.
  */
 export function isMachineStackRangeAligned(range: MachineStackRange): boolean {
   const from = toUnits(range.from);

@@ -391,7 +391,7 @@ describe('Shoes page', () => {
           target: { value: '99' },
         });
         expect(screen.getByRole('alert').textContent).toBe(
-          'Range 1 does not end on one of its steps. End it at 96 or 100 kg, or enter an odd top weight as a range of its own.'
+          'Range 1 does not end on one of its steps. End it at 96 or 100 kg. For weights beyond that, add another range.'
         );
         expect(
           (screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement)

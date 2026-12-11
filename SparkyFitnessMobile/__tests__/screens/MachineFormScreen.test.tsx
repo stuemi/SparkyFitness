@@ -263,7 +263,7 @@ describe('MachineFormScreen (#3990)', () => {
     fireEvent.changeText(screen.getByLabelText('Range 1: To'), '99');
     expect(
       screen.getByText(
-        'Range 1 does not end on one of its steps. End it at 96 or 100 kg, or enter an odd top weight as a range of its own.'
+        'Range 1 does not end on one of its steps. End it at 96 or 100 kg. For weights beyond that, add another range.'
       )
     ).toBeTruthy();
     fireEvent.press(screen.getByText('Save'));

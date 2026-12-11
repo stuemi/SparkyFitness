@@ -241,7 +241,7 @@ const MachineWeightStackEditor: React.FC<Props> = ({
               : issue === 'range_end' && rangeEnd != null
                 ? t('machines.stack.issueRangeEnd', {
                     defaultValue:
-                      'Range {{number}} does not end on one of its steps. End it at {{below}} or {{above}} {{unit}}, or enter an odd top weight as a range of its own.',
+                      'Range {{number}} does not end on one of its steps. End it at {{below}} or {{above}} {{unit}}. For weights beyond that, add another range.',
                     number: rangeEnd.index + 1,
                     below: formatWeight(rangeEnd.below),
                     above: formatWeight(rangeEnd.above),
