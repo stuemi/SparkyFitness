@@ -8,8 +8,8 @@ import {
   AMRAP_BONUS_MULTIPLIER_MAX,
   AMRAP_BONUS_REPS_MAX,
   DELOAD_PERCENT_MAX,
-  DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
   DELOAD_PERCENT_MIN,
+  doubleProgressionTop,
   FAILURES_ALLOWED_MAX,
   REP_RANGE_MIN_MAX,
   REP_STEP_MAX,
@@ -236,17 +236,16 @@ export const workoutPresetExerciseRequestSchema = z
         path: ['increment_value'],
       });
     }
-    // The bottom of a double progression range may not be above its top
-    // (the rep goal, or the default top when it is left empty).
+    // A double progression range is at least one rep wide: the bottom stays
+    // under its top (the rep goal, or the default top when it is left empty).
     if (
       val.progression_mode === 'double_progression' &&
       val.rep_range_min != null &&
-      val.rep_range_min >
-        (val.rep_goal ?? DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.max)
+      val.rep_range_min >= doubleProgressionTop(val.rep_goal)
     ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'The bottom of the rep range may not be above the rep goal',
+        message: 'The bottom of the rep range must be below the rep goal',
         path: ['rep_range_min'],
       });
     }

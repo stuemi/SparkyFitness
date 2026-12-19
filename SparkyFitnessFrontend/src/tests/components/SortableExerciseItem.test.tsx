@@ -439,6 +439,23 @@ describe('SortableExerciseItem replace/duplicate exercise actions', () => {
       );
       fireEvent.change(top, { target: { value: '15' } });
       expect(onExerciseFieldChange).toHaveBeenLastCalledWith(0, 'rep_goal', 15);
+      // The bottom stays at least one rep under the top.
+      fireEvent.change(bottom, { target: { value: '20' } });
+      expect(onExerciseFieldChange).toHaveBeenLastCalledWith(
+        0,
+        'rep_range_min',
+        14
+      );
+      fireEvent.blur(bottom);
+      expect(bottom).toHaveValue(14);
+      fireEvent.change(top, { target: { value: '7' } });
+      fireEvent.blur(top);
+      expect(onExerciseFieldChange).toHaveBeenLastCalledWith(
+        0,
+        'rep_range_min',
+        6
+      );
+      expect(bottom).toHaveValue(6);
 
       const step = screen.getByLabelText('Rep step / session');
       fireEvent.change(step, { target: { value: '2' } });

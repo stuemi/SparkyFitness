@@ -2,7 +2,8 @@ import {
   CompletedSetHistory,
   DEFAULT_AMRAP_BONUS_MULTIPLIER,
   defaultDeloadPercentFor,
-  DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
+  doubleProgressionBottom,
+  doubleProgressionTop,
   DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   ExerciseProgressionConfig,
   ExerciseSessionPerformance,
@@ -506,19 +507,15 @@ interface DoubleProgressionRange {
 /**
  * The rep range of a double progression: the rep goal is the top (the reps
  * per set that trigger the weight increase, as in fixed mode), the bottom is
- * never above it. Fields left empty take the defaults the editors show
+ * at least one rep under it. Fields left empty take the defaults the editors show
  * (8 to 12, step 1), as an empty fixed-mode goal counts as 8.
  */
 function doubleProgressionRange(
   config: Pick<ExerciseProgressionConfig, 'repGoal' | 'repRangeMin' | 'repStep'>
 ): DoubleProgressionRange {
-  const top = config.repGoal ?? DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.max;
   return {
-    top,
-    bottom: Math.min(
-      config.repRangeMin ?? DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min,
-      top
-    ),
+    top: doubleProgressionTop(config.repGoal),
+    bottom: doubleProgressionBottom(config.repGoal, config.repRangeMin),
     step: config.repStep ?? DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   };
 }

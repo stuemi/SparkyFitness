@@ -75,8 +75,9 @@ import {
   DELOAD_PERCENT_MAX,
   DELOAD_PERCENT_MIN,
   FAILURES_ALLOWED_MAX,
-  REP_RANGE_MIN_MAX,
   REP_STEP_MAX,
+  boundedRepRangeMin,
+  doubleProgressionBottom,
   gymMachineTitle,
   isBodyweightModality,
   usesBarbell,
@@ -303,8 +304,7 @@ const FAILURE_SETTING_BOUNDS = {
     max: AMRAP_BONUS_MULTIPLIER_MAX,
     integer: false,
   },
-  // Double progression: bottom of the rep range and the rep step.
-  repRangeMin: { min: 1, max: REP_RANGE_MIN_MAX, integer: true },
+  // Double progression: the rep step (the bottom is held under the top).
   repStep: { min: 1, max: REP_STEP_MAX, integer: true },
 } as const;
 
@@ -572,6 +572,21 @@ function ActiveWorkoutExerciseCard({
     optionalText(exercise.rep_step)
   );
   const isDoubleProgression = editMode === 'double_progression';
+  // Double progression: the bottom stays at least one rep under the top. A
+  // bottom typed too high is held there; a top lowered under a set bottom
+  // takes the bottom with it once the field is left.
+  const parsedRepGoal = () => {
+    const num = parseInt(editRepGoal, 10);
+    return isNaN(num) ? null : num;
+  };
+  const commitRepRangeMin = (text: string, top: number | null) => {
+    const bounded = boundedRepRangeMin(
+      text.trim() ? parseInt(text, 10) : null,
+      top
+    );
+    handleCommitProgression({ repRangeMin: bounded });
+    return bounded;
+  };
   const isWeightProgression =
     isDoubleProgression ||
     ((editMode === 'rep_goal' || editMode === 'fixed') &&
@@ -1144,7 +1159,9 @@ function ActiveWorkoutExerciseCard({
                             'Double · {{min}}–{{max}} reps · +{{value}} {{unit}}',
                           min:
                             editRepRangeMin ||
-                            String(DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min),
+                            String(
+                              doubleProgressionBottom(parsedRepGoal(), null)
+                            ),
                           max:
                             editRepGoal ||
                             String(DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.max),
@@ -1288,18 +1305,28 @@ function ActiveWorkoutExerciseCard({
                           <>
                             <View className="flex-1">
                               <FormInput
-                                {...failureSettingInput(
-                                  'repRangeMin',
-                                  editRepRangeMin,
-                                  setEditRepRangeMin
-                                )}
+                                value={editRepRangeMin}
+                                onChangeText={(val) => {
+                                  setEditRepRangeMin(val);
+                                  commitRepRangeMin(val, parsedRepGoal());
+                                }}
+                                onBlur={() =>
+                                  setEditRepRangeMin(
+                                    optionalText(
+                                      commitRepRangeMin(
+                                        editRepRangeMin,
+                                        parsedRepGoal()
+                                      )
+                                    )
+                                  )
+                                }
                                 keyboardType="number-pad"
                                 accessibilityLabel={t(
                                   'activeWorkout.progression.repRangeMin',
                                   { defaultValue: 'Bottom of the range' }
                                 )}
                                 placeholder={String(
-                                  DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min
+                                  doubleProgressionBottom(parsedRepGoal(), null)
                                 )}
                                 style={{
                                   height: 38,
@@ -1320,6 +1347,22 @@ function ActiveWorkoutExerciseCard({
                               handleCommitProgression({
                                 repGoal: isNaN(num) ? null : num,
                               });
+                            }}
+                            onBlur={() => {
+                              if (
+                                !isDoubleProgression ||
+                                !editRepRangeMin.trim()
+                              ) {
+                                return;
+                              }
+                              setEditRepRangeMin(
+                                optionalText(
+                                  commitRepRangeMin(
+                                    editRepRangeMin,
+                                    parsedRepGoal()
+                                  )
+                                )
+                              );
                             }}
                             keyboardType="number-pad"
                             accessibilityLabel={

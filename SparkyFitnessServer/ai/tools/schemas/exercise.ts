@@ -541,7 +541,7 @@ const presetProgressionFields = {
     .nullable()
     .optional()
     .describe(
-      'double_progression only: bottom of the rep range, at most rep_goal. Null = 8 (and a null rep_goal = 12)'
+      'double_progression only: bottom of the rep range, below rep_goal. Null = 8 (and a null rep_goal = 12)'
     ),
   rep_step: z.coerce
     .number()
@@ -670,11 +670,11 @@ export const presetExerciseSchema = z
       val.progression_mode === 'double_progression' &&
       typeof val.rep_goal === 'number' &&
       typeof val.rep_range_min === 'number' &&
-      val.rep_range_min > val.rep_goal
+      val.rep_range_min >= val.rep_goal
     ) {
       ctx.addIssue({
         code: 'custom',
-        message: 'rep_range_min may not be above rep_goal',
+        message: 'rep_range_min must be below rep_goal',
         path: ['rep_range_min'],
       });
     }

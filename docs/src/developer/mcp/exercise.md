@@ -141,7 +141,7 @@ The `sparky_manage_exercise` tool supports the following actions:
 
   - `progression_mode`: `rep_goal`, `fixed`, `step_load`, `double_progression`, or `manual` (off).
   - `rep_goal`: total reps (`rep_goal`, `step_load`), reps per set (`fixed`), or the top of the rep range (`double_progression`).
-  - `rep_range_min`: `double_progression` only; bottom of the rep range (1 to 100, at most `rep_goal`). `null` means 8, and a `null` `rep_goal` means 12.
+  - `rep_range_min`: `double_progression` only; bottom of the rep range (1 to 100, below `rep_goal`). `null` means 8, and a `null` `rep_goal` means 12.
   - `rep_step`: `double_progression` only; reps each working set goes up by per workout (1 to 10). `null` means 1.
   - `increment_type`: `weight` or `reps`.
   - `increment_value`: amount added once the goal is met; kilograms for `weight`, a rep count for `reps`.

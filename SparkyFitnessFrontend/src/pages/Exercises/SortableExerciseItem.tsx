@@ -56,6 +56,8 @@ import {
   FAILURES_ALLOWED_MAX,
   REP_RANGE_MIN_MAX,
   REP_STEP_MAX,
+  boundedRepRangeMin,
+  doubleProgressionBottom,
   gymMachineTitle,
   PresetSessionResponse,
   resolveExerciseModality,
@@ -232,8 +234,7 @@ const FAILURE_SETTING_BOUNDS = {
     max: AMRAP_BONUS_MULTIPLIER_MAX,
     integer: false,
   },
-  // Double progression: bottom of the rep range and the rep step.
-  rep_range_min: { min: 1, max: REP_RANGE_MIN_MAX, integer: true },
+  // Double progression: the rep step (the bottom is held under the top).
   rep_step: { min: 1, max: REP_STEP_MAX, integer: true },
 } as const;
 
@@ -390,6 +391,28 @@ export const SortableExerciseItem = ({
     }
     onExerciseFieldChange?.(exerciseIndex, 'progression_mode', val);
     commitIncrementValue(incrementValue, nextType, val);
+  };
+
+  // Double progression: the bottom stays at least one rep under the top. A
+  // bottom typed too high is held there; a top lowered under a set bottom
+  // takes the bottom with it once the field is left.
+  const parsedRepGoal = () => {
+    const num = parseInt(repGoal, 10);
+    return isNaN(num) ? null : num;
+  };
+  const commitRepRangeMin = (text: string, top: number | null) => {
+    const bounded = boundedRepRangeMin(
+      text.trim() ? parseInt(text, 10) : null,
+      top
+    );
+    onExerciseFieldChange?.(exerciseIndex, 'rep_range_min', bounded);
+    return bounded;
+  };
+  const handleRepRangeTopBlur = () => {
+    if (!isDoubleProgression || !repRangeMin.trim()) return;
+    setRepRangeMin(
+      optionalText(commitRepRangeMin(repRangeMin, parsedRepGoal()))
+    );
   };
 
   const handleRepGoalChange = (text: string) => {
@@ -810,13 +833,20 @@ export const SortableExerciseItem = ({
                           'Bottom of the range'
                         )}
                         placeholder={String(
-                          DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min
+                          doubleProgressionBottom(parsedRepGoal(), null)
                         )}
-                        {...failureSettingInput(
-                          'rep_range_min',
-                          repRangeMin,
-                          setRepRangeMin
-                        )}
+                        value={repRangeMin}
+                        onChange={(e) => {
+                          setRepRangeMin(e.target.value);
+                          commitRepRangeMin(e.target.value, parsedRepGoal());
+                        }}
+                        onBlur={() =>
+                          setRepRangeMin(
+                            optionalText(
+                              commitRepRangeMin(repRangeMin, parsedRepGoal())
+                            )
+                          )
+                        }
                       />
                       <span className="text-xs text-muted-foreground">–</span>
                       <Input
@@ -831,6 +861,7 @@ export const SortableExerciseItem = ({
                         )}
                         value={repGoal}
                         onChange={(e) => handleRepGoalChange(e.target.value)}
+                        onBlur={handleRepRangeTopBlur}
                       />
                     </div>
                   ) : (
@@ -867,12 +898,6 @@ export const SortableExerciseItem = ({
                     placeholder={String(DEFAULT_DOUBLE_PROGRESSION_REP_STEP)}
                     {...failureSettingInput('rep_step', repStep, setRepStep)}
                   />
-                  <p className="mt-1 text-[10px] text-muted-foreground">
-                    {t(
-                      'exercises.sortableExerciseItem.repStepHint',
-                      'Reps go up at most to the top of the range.'
-                    )}
-                  </p>
                 </div>
               )}
 
@@ -1163,6 +1188,15 @@ export const SortableExerciseItem = ({
                 </div>
               )}
             </div>
+            {/* Below the row, so the hint doesn't lift the rep step field */}
+            {isDoubleProgression && (
+              <p className="text-[10px] text-muted-foreground">
+                {t(
+                  'exercises.sortableExerciseItem.repStepHint',
+                  'Reps go up at most to the top of the range.'
+                )}
+              </p>
+            )}
           </div>
         )}
 

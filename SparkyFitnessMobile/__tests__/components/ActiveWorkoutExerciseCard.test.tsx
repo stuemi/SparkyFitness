@@ -1080,6 +1080,19 @@ describe('ActiveWorkoutExerciseCard', () => {
       expect(onUpdateProgression).toHaveBeenLastCalledWith('ex-uuid-1', {
         repGoal: 15,
       });
+      // The bottom stays at least one rep under the top.
+      fireEvent.changeText(getByLabelText('Bottom of the range'), '20');
+      expect(onUpdateProgression).toHaveBeenLastCalledWith('ex-uuid-1', {
+        repRangeMin: 14,
+      });
+      fireEvent(getByLabelText('Bottom of the range'), 'blur');
+      expect(getByLabelText('Bottom of the range').props.value).toBe('14');
+      fireEvent.changeText(getByLabelText('Top of the range'), '7');
+      fireEvent(getByLabelText('Top of the range'), 'blur');
+      expect(onUpdateProgression).toHaveBeenLastCalledWith('ex-uuid-1', {
+        repRangeMin: 6,
+      });
+      expect(getByLabelText('Bottom of the range').props.value).toBe('6');
       fireEvent.changeText(getByLabelText('Rep step / session'), '2');
       expect(onUpdateProgression).toHaveBeenLastCalledWith('ex-uuid-1', {
         repStep: 2,

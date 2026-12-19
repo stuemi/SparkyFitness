@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  boundedRepRangeMin,
   distributeProgressionReps,
+  doubleProgressionBottom,
   evaluateProgression,
   resolveLiveSetTargets,
   type ExerciseCoachingSignal,
@@ -113,13 +115,14 @@ describe('double progression: weight goes up once every set reached the top', ()
     expect(climbing.repTargets).toEqual([12, 11, 10]);
   });
 
-  it('keeps an empty bottom under a lower top', () => {
+  it('keeps the bottom at least one rep under the top', () => {
+    // An empty bottom (8) under a top of 6 works from 5.
     const result = evaluateProgression(
       { ...config, repGoal: 6, repRangeMin: null },
       lastSession(40, [6, 6, 6])
     );
     expect(result.status).toBe('PROGRESSION_WEIGHT_INCREASE');
-    expect(result.repTargets).toEqual([6, 6, 6]);
+    expect(result.repTargets).toEqual([5, 5, 5]);
   });
 });
 
@@ -358,5 +361,23 @@ describe('double progression in the live set targets', () => {
     expect(targets.progressionIncrementKg).toBe(5);
     expect(targets.values.slice(1).map((v) => v.weight)).toEqual([45, 45, 45]);
     expect(targets.values.slice(1).map((v) => v.reps)).toEqual([8, 8, 8]);
+  });
+});
+
+describe('double progression range helpers', () => {
+  it('holds a typed bottom at least one rep under the top', () => {
+    expect(boundedRepRangeMin(10, 7)).toBe(6);
+    expect(boundedRepRangeMin(8, 12)).toBe(8);
+    expect(boundedRepRangeMin(15, null)).toBe(11);
+    expect(boundedRepRangeMin(0, 12)).toBe(1);
+    expect(boundedRepRangeMin(null, 12)).toBeNull();
+    // A top of 1 leaves no room: the default bottom applies.
+    expect(boundedRepRangeMin(3, 1)).toBeNull();
+  });
+
+  it('shows the bottom the range works with', () => {
+    expect(doubleProgressionBottom(null, null)).toBe(8);
+    expect(doubleProgressionBottom(7, null)).toBe(6);
+    expect(doubleProgressionBottom(12, 10)).toBe(10);
   });
 });

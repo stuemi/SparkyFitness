@@ -61,6 +61,44 @@ export const DEFAULT_DOUBLE_PROGRESSION_REP_RANGE = {
   min: 8,
   max: 12,
 } as const;
+
+/** The top of a double progression range: the rep goal, else the default. */
+export function doubleProgressionTop(repGoal?: number | null): number {
+  return repGoal ?? DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.max;
+}
+
+/**
+ * The bottom a double progression works with: the one set, else the default,
+ * always at least one rep under the top so there is a range to climb.
+ */
+export function doubleProgressionBottom(
+  repGoal?: number | null,
+  repRangeMin?: number | null
+): number {
+  const top = doubleProgressionTop(repGoal);
+  return Math.max(
+    1,
+    Math.min(repRangeMin ?? DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min, top - 1)
+  );
+}
+
+/**
+ * A bottom typed in an editor, held within what can be saved: a whole number
+ * from 1 to one under the top. Null when empty or when the top leaves no room
+ * under it (the default bottom then applies).
+ */
+export function boundedRepRangeMin(
+  repRangeMin: number | null | undefined,
+  repGoal: number | null | undefined
+): number | null {
+  if (repRangeMin == null || Number.isNaN(repRangeMin)) return null;
+  const highest = Math.min(
+    REP_RANGE_MIN_MAX,
+    doubleProgressionTop(repGoal) - 1
+  );
+  if (highest < 1) return null;
+  return Math.min(highest, Math.max(1, Math.trunc(repRangeMin)));
+}
 /** Highest bottom of a double progression rep range. */
 export const REP_RANGE_MIN_MAX = 100;
 /** Highest double progression rep step. */

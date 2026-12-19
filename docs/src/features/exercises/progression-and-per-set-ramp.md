@@ -96,11 +96,11 @@ Double progression works through a rep range, for example 8 to 12 reps, before i
 | 2       | 10 / 9 / 9       | 11 / 10 / 10       |
 | 5       | 12 / 12 / 12     | 42.5 kg, 8 / 8 / 8 |
 
-| Field (web editor)     | What it does                                                          |
-| :--------------------- | :-------------------------------------------------------------------- |
-| **Rep Range / Set**    | Bottom and top of the range. The top is the preset's rep goal.        |
-| **Rep step / session** | Reps each set goes up by. Reps go up at most to the top of the range. |
-| **Increment**          | The weight added once every set reaches the top.                      |
+| Field (web editor)     | What it does                                                                                               |
+| :--------------------- | :--------------------------------------------------------------------------------------------------------- |
+| **Rep Range / Set**    | Bottom and top of the range. The top is the preset's rep goal; the bottom stays at least one rep under it. |
+| **Rep step / session** | Reps each set goes up by. Reps go up at most to the top of the range.                                      |
+| **Increment**          | The weight added once every set reaches the top.                                                           |
 
 In the mobile app, edit a preset, tap **Progression** on an exercise and choose **Double**; the same fields appear there.
 
