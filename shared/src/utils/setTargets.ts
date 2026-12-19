@@ -471,8 +471,12 @@ export function resolveAssumedSetValues(
 export interface LiveExerciseConfig {
   /** The gym machine linked in the preset and its settings (#3990). */
   machine?: PresetExerciseMachine | null;
-  progression_mode?: 'rep_goal' | 'fixed' | 'step_load' | 'manual' | null;
+  progression_mode?:
+    'rep_goal' | 'fixed' | 'step_load' | 'manual' | 'double_progression' | null;
   rep_goal?: number | null;
+  /** Double progression: bottom of the rep range and the rep step. */
+  rep_range_min?: number | null;
+  rep_step?: number | null;
   increment_type?: 'weight' | 'reps' | null;
   increment_value?: number | null;
   equipment_brand?: string | null;
@@ -503,6 +507,8 @@ export function liveExerciseConfigFromPreset(
     machine: exercise.machine ?? null,
     progression_mode: exercise.progression_mode ?? null,
     rep_goal: exercise.rep_goal ?? null,
+    rep_range_min: optionalNumber(exercise.rep_range_min),
+    rep_step: optionalNumber(exercise.rep_step),
     increment_type: exercise.increment_type ?? null,
     increment_value:
       exercise.increment_value != null
@@ -541,7 +547,12 @@ export function evaluateExerciseProgression(
   // the engine leaves them out of the goal.
   const workingSets = sets.filter((s) => !isWarmupOrDropSetType(s.set_type));
   const progressionMode = config.progression_mode ?? 'rep_goal';
-  const incrementType = config.increment_type ?? 'weight';
+  // Double progression raises the reps through its range on its own, so its
+  // increment is always the weight step.
+  const incrementType =
+    progressionMode === 'double_progression'
+      ? 'weight'
+      : (config.increment_type ?? 'weight');
   const incrementValue = config.increment_value ?? 2.5;
   // Step-load always raises reps, so its increment is a count even when the
   // stored increment_type says weight (the repository's default).
@@ -576,6 +587,8 @@ export function evaluateExerciseProgression(
       progressionMode,
       targetSets: workingSets.length || 3,
       repGoal: config.rep_goal,
+      repRangeMin: config.rep_range_min ?? null,
+      repStep: config.rep_step ?? null,
       incrementType,
       incrementValue: incrementIsWeight
         ? storedWeightInUnit(incrementValue, weightUnit)
