@@ -10,6 +10,8 @@ import {
   RIR_MIN,
   DEFAULT_AMRAP_BONUS_MULTIPLIER,
   DEFAULT_DELOAD_PERCENT,
+  DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
+  DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   decideAdaptiveAdjustment,
   gymMachineTitle,
   CANONICAL_EQUIPMENT,
@@ -169,6 +171,8 @@ type WorkoutPresetExerciseRow = {
   deload_percent?: number | null;
   amrap_bonus_reps?: number | null;
   amrap_bonus_multiplier?: number | null;
+  rep_range_min?: number | null;
+  rep_step?: number | null;
   machine?: {
     name: string;
     label: string | null;
@@ -181,11 +185,20 @@ type WorkoutPresetExerciseRow = {
 // fixed mode) the engine never fires, so the stored defaults would be noise.
 function formatPresetProgression(ex: WorkoutPresetExerciseRow): string | null {
   const mode = ex.progression_mode ?? 'rep_goal';
-  if (mode === 'manual' || (!isSet(ex.rep_goal) && mode !== 'fixed')) {
+  if (
+    mode === 'manual' ||
+    (!isSet(ex.rep_goal) && mode !== 'fixed' && mode !== 'double_progression')
+  ) {
     return null;
   }
   const parts = [`progression_mode ${mode}`];
   if (isSet(ex.rep_goal)) parts.push(`rep_goal ${ex.rep_goal}`);
+  if (mode === 'double_progression') {
+    parts.push(
+      `rep_range_min ${ex.rep_range_min ?? DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min}`,
+      `rep_step ${ex.rep_step ?? DEFAULT_DOUBLE_PROGRESSION_REP_STEP}`
+    );
+  }
   if (isSet(ex.increment_value)) {
     const unit =
       ex.increment_type === 'reps' || mode === 'step_load' ? ' reps' : 'kg';
@@ -751,6 +764,8 @@ const PRESET_PROGRESSION_KEYS = [
   'deload_percent',
   'amrap_bonus_reps',
   'amrap_bonus_multiplier',
+  'rep_range_min',
+  'rep_step',
 ] as const;
 
 type PresetProgressionSettings = Pick<
@@ -1736,7 +1751,7 @@ Actions:
 - update_exercise_entry(entry_id, entry_date?, duration_minutes?, calories_burned?, notes?, distance?, avg_heart_rate?, steps?, sets?) — only the provided fields change; sets, when provided, replace all existing sets
 - delete_exercise_entry(entry_id)
 - get_exercise_details(exercise_id?|exercise_name?) — muscles, equipment, modality, and own (true when update_exercise / merge_exercises can change it)
-- create_workout_preset(name, exercises, description?, is_public?, workout_format?, time_cap_seconds?) — exercises: array or JSON string of [{exercise_id, sets?:[{reps,weight,duration,distance,rest_time,set_type,notes}], superset_group?, progression_mode?, rep_goal?, increment_type?, increment_value?, equipment_brand?, ramp_increment?, failures_allowed?, deload_percent?, amrap_bonus_reps?, amrap_bonus_multiplier?}]; items sharing the same superset_group are grouped as a superset; progression_mode/rep_goal/increment_type/increment_value (kg for weight) are between-session overload; ramp_increment (kg, may be negative) pre-fills each successive working set that much heavier within one session — e.g. "+10 lb per set" is 4.54 — distinct from between-session progression
+- create_workout_preset(name, exercises, description?, is_public?, workout_format?, time_cap_seconds?) — exercises: array or JSON string of [{exercise_id, sets?:[{reps,weight,duration,distance,rest_time,set_type,notes}], superset_group?, progression_mode?, rep_goal?, increment_type?, increment_value?, equipment_brand?, ramp_increment?, failures_allowed?, deload_percent?, amrap_bonus_reps?, amrap_bonus_multiplier?, rep_range_min?, rep_step?}]; items sharing the same superset_group are grouped as a superset; progression_mode/rep_goal/increment_type/increment_value (kg for weight) are between-session overload; ramp_increment (kg, may be negative) pre-fills each successive working set that much heavier within one session — e.g. "+10 lb per set" is 4.54 — distinct from between-session progression
 - update_workout_preset(preset_id, confirmed, name?, description?, is_public?, workout_format?, time_cap_seconds?, exercises?) — only the provided fields change; exercises, when provided, REPLACES the entire exercise list (same shape as create_workout_preset), so call get_workout_preset first and include every exercise that should remain, not just the ones being changed. Progression and ramp fields left out on an exercise keep their current values; send null to clear one. confirmed=true is required to apply; without it the tool returns a prompt and does not change anything. Get the user's go-ahead first, especially if YOU decided what to change (e.g. "review my workouts and improve them").
 - delete_workout_preset(preset_id, confirmed) — permanently deletes the preset. confirmed=true is required; without it the tool returns a prompt and does not delete. Confirm with the user first.
 - get_exercise_progress(exercise_id?|exercise_name?, start_date?, end_date?, limit?, offset?) — returns paginated performance history per day. ${EXERCISE_PROGRESS_FIELDS}

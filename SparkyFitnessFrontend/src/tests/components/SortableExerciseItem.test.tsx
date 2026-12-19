@@ -377,6 +377,83 @@ describe('SortableExerciseItem replace/duplicate exercise actions', () => {
       ).not.toBeInTheDocument();
     });
 
+    it('switches to double progression with a weight increment', () => {
+      const onExerciseFieldChange = renderPresetItem(
+        {
+          progression_mode: 'fixed',
+          increment_type: 'reps',
+          increment_value: 1,
+        },
+        'lbs'
+      );
+      fireEvent.change(screen.getByDisplayValue('Fixed Target'), {
+        target: { value: 'double_progression' },
+      });
+      expect(onExerciseFieldChange).toHaveBeenCalledWith(
+        0,
+        'increment_type',
+        'weight'
+      );
+      expect(onExerciseFieldChange).toHaveBeenCalledWith(
+        0,
+        'progression_mode',
+        'double_progression'
+      );
+      // The typed amount is now pounds, stored as kg.
+      expect(onExerciseFieldChange).toHaveBeenLastCalledWith(
+        0,
+        'increment_value',
+        expect.closeTo(0.4536, 3)
+      );
+      expect(screen.queryByText('Increment Type')).not.toBeInTheDocument();
+    });
+
+    it('stores the rep range and rep step of a double progression', () => {
+      const onExerciseFieldChange = renderPresetItem(
+        {
+          progression_mode: 'double_progression',
+          increment_type: 'weight',
+          rep_goal: 12,
+          rep_range_min: 8,
+        },
+        'kg'
+      );
+      const bottom = screen.getByLabelText('Bottom of the range');
+      const top = screen.getByLabelText('Top of the range');
+      expect(bottom).toHaveValue(8);
+      expect(top).toHaveValue(12);
+      expect(
+        screen.getByText('Reps go up at most to the top of the range.')
+      ).toBeInTheDocument();
+      // Deloads use the same settings, with their own rule for a miss.
+      expect(screen.getByText('Misses before deload')).toHaveAttribute(
+        'title',
+        'Missed: a set below the bottom, or no more reps than last time at this weight. A deload restarts at the bottom.'
+      );
+
+      fireEvent.change(bottom, { target: { value: '6' } });
+      expect(onExerciseFieldChange).toHaveBeenLastCalledWith(
+        0,
+        'rep_range_min',
+        6
+      );
+      fireEvent.change(top, { target: { value: '15' } });
+      expect(onExerciseFieldChange).toHaveBeenLastCalledWith(0, 'rep_goal', 15);
+
+      const step = screen.getByLabelText('Rep step / session');
+      fireEvent.change(step, { target: { value: '2' } });
+      expect(onExerciseFieldChange).toHaveBeenLastCalledWith(0, 'rep_step', 2);
+      // Held within what the server takes; empty means the default of 1.
+      fireEvent.change(step, { target: { value: '20' } });
+      expect(onExerciseFieldChange).toHaveBeenLastCalledWith(0, 'rep_step', 10);
+      fireEvent.change(step, { target: { value: '' } });
+      expect(onExerciseFieldChange).toHaveBeenLastCalledWith(
+        0,
+        'rep_step',
+        null
+      );
+    });
+
     it('omits the ramp where the edit cannot be saved', () => {
       renderItem(
         createExercise({

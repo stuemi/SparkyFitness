@@ -6,6 +6,7 @@ export const progressionModeSchema = z.enum([
   'fixed',
   'step_load',
   'manual',
+  'double_progression',
 ]);
 export type ProgressionMode = z.infer<typeof progressionModeSchema>;
 
@@ -35,11 +36,37 @@ export const DELOAD_PERCENT_MAX = 50;
 export const DEFAULT_AMRAP_BONUS_MULTIPLIER = 2;
 export const AMRAP_BONUS_MULTIPLIER_MAX = 5;
 export const AMRAP_BONUS_REPS_MAX = 100;
+/** Reps a double progression set goes up by when no rep step was set. */
+export const DEFAULT_DOUBLE_PROGRESSION_REP_STEP = 1;
+/**
+ * The double progression rep range when it is left empty, as the editors show
+ * it: the bottom when no rep_range_min is set, the top when no rep goal is.
+ */
+export const DEFAULT_DOUBLE_PROGRESSION_REP_RANGE = {
+  min: 8,
+  max: 12,
+} as const;
+/** Highest bottom of a double progression rep range. */
+export const REP_RANGE_MIN_MAX = 100;
+/** Highest double progression rep step. */
+export const REP_STEP_MAX = 10;
 
 export const exerciseProgressionConfigSchema = z.object({
   progressionMode: progressionModeSchema.default('rep_goal').optional(),
   targetSets: z.number().int().positive().default(3),
   repGoal: z.number().int().positive().nullable().optional(),
+  /**
+   * Double progression: the bottom of the rep range; null =
+   * DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min. `repGoal` stays the reps per set
+   * that trigger the weight increase, so it is the top of the range (null =
+   * DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.max).
+   */
+  repRangeMin: z.number().int().positive().nullable().optional(),
+  /**
+   * Double progression: reps each working set goes up by from one session to
+   * the next; null = DEFAULT_DOUBLE_PROGRESSION_REP_STEP.
+   */
+  repStep: z.number().int().positive().nullable().optional(),
   incrementType: progressionIncrementTypeSchema.default('weight'),
   incrementValue: z.number().positive().default(5),
   equipmentBrand: z.string().nullable().optional(),
@@ -139,4 +166,10 @@ export interface ProgressionEvaluationResult {
   loadFactor?: number;
   /** FAILURE_HOLD / DELOAD: consecutive missed sessions, the last included. */
   consecutiveFailures?: number;
+  /**
+   * Double progression: the rep target of each working set, in order. Set on
+   * every outcome after the first session, so the reps climb, start again at
+   * the bottom after a weight increase or deload, and repeat after a miss.
+   */
+  repTargets?: number[];
 }
