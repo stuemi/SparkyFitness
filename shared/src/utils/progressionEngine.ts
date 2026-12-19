@@ -79,7 +79,12 @@ function sessionMeetsGoal(
     config.progressionMode === 'fixed' ||
     config.progressionMode === 'double_progression'
   ) {
-    const targetPerSet = config.repGoal ?? 8;
+    // An empty goal is 8 in fixed mode and the top of the default range
+    // in double progression, as each editor shows it.
+    const targetPerSet =
+      config.progressionMode === 'double_progression'
+        ? doubleProgressionRange(config).top
+        : (config.repGoal ?? 8);
     const successfulSets = validSets.filter(
       (s) => s.reps >= targetPerSet
     ).length;
