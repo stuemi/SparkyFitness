@@ -428,7 +428,7 @@ describe('SortableExerciseItem replace/duplicate exercise actions', () => {
       // Deloads use the same settings, with their own rule for a miss.
       expect(screen.getByText('Misses before deload')).toHaveAttribute(
         'title',
-        'Missed: a set below the bottom, or no more reps than last time at this weight. A deload restarts at the bottom.'
+        'Missed: a set below the bottom, or no more reps than last time at this weight. A deload takes 5% off if left empty, and the reps keep climbing.'
       );
 
       fireEvent.change(bottom, { target: { value: '6' } });

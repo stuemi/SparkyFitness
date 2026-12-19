@@ -471,7 +471,7 @@
       "repRangeMax": "Top of the range",
       "repStep": "Rep step / session",
       "repStepHint": "Reps go up at most to the top of the range.",
-      "failureHintDouble": "Missed: a set below the bottom, or no more reps than last time at this weight. After more misses in a row than allowed, the next session drops by the deload % (10% if empty) and restarts at the bottom. An AMRAP (or failure) last set reaching the bonus reps multiplies the next increase (2× if empty)."
+      "failureHintDouble": "Missed: a set below the bottom, or no more reps than last time at this weight. After more misses in a row than allowed, the next session drops by the deload % (5% if empty) and the reps keep climbing. An AMRAP (or failure) last set reaching the bonus reps multiplies the next increase (2× if empty)."
     },
     "liveActivity": {
       "rest": "Rest",

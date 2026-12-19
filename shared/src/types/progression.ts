@@ -30,6 +30,21 @@ export const FAILURES_ALLOWED_MAX = 5;
 export const PROGRESSION_HISTORY_SESSIONS = FAILURES_ALLOWED_MAX + 1;
 /** Deload used when failures are allowed but no percentage was set. */
 export const DEFAULT_DELOAD_PERCENT = 10;
+/**
+ * Deload used by double progression when no percentage was set: about one
+ * weight step back to the last weight the sets reached the top with, since
+ * the reps keep climbing after it.
+ */
+export const DEFAULT_DOUBLE_PROGRESSION_DELOAD_PERCENT = 5;
+
+/** The deload percentage a mode uses when none was set. */
+export function defaultDeloadPercentFor(
+  progressionMode: string | null | undefined
+): number {
+  return progressionMode === 'double_progression'
+    ? DEFAULT_DOUBLE_PROGRESSION_DELOAD_PERCENT
+    : DEFAULT_DELOAD_PERCENT;
+}
 export const DELOAD_PERCENT_MIN = 1;
 export const DELOAD_PERCENT_MAX = 50;
 /** Increment multiplier used when an AMRAP threshold is set without one. */
@@ -78,7 +93,7 @@ export const exerciseProgressionConfigSchema = z.object({
     .max(FAILURES_ALLOWED_MAX)
     .nullable()
     .optional(),
-  /** Percentage taken off on a deload; null = DEFAULT_DELOAD_PERCENT. */
+  /** Percentage taken off on a deload; null = defaultDeloadPercentFor(mode). */
   deloadPercent: z
     .number()
     .min(DELOAD_PERCENT_MIN)
@@ -169,7 +184,8 @@ export interface ProgressionEvaluationResult {
   /**
    * Double progression: the rep target of each working set, in order. Set on
    * every outcome after the first session, so the reps climb, start again at
-   * the bottom after a weight increase or deload, and repeat after a miss.
+   * the bottom after a weight increase, and keep climbing after a miss or a
+   * deload.
    */
   repTargets?: number[];
 }

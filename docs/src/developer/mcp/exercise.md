@@ -148,7 +148,7 @@ The `sparky_manage_exercise` tool supports the following actions:
   - `equipment_brand`: optional equipment or machine brand.
   - `ramp_increment`: kilograms added to each successive working set within one workout (negative ramps down). See [Progression & Per-Set Ramp](/features/exercises/progression-and-per-set-ramp).
   - `failures_allowed`: weight progression only; consecutive sessions (0 to 5) that may miss the goal, holding the weight, before the next one is deloaded. `null` turns it off.
-  - `deload_percent`: percent (1 to 50) taken off each working set's weight on a deload, rounded down to a loadable weight; `null` means 10.
+  - `deload_percent`: percent (1 to 50) taken off each working set's weight on a deload, rounded down to a loadable weight; `null` means 10 (5 for `double_progression`).
   - `amrap_bonus_reps`: weight progression only; reps on the last working AMRAP (or failure) set that earn a larger increment. `null` turns it off.
   - `amrap_bonus_multiplier`: multiple of `increment_value` (above 1, up to 5) the AMRAP bonus adds; `null` means 2.
 

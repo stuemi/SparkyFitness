@@ -69,7 +69,7 @@ import {
   AMRAP_BONUS_MULTIPLIER_MAX,
   AMRAP_BONUS_REPS_MAX,
   DEFAULT_AMRAP_BONUS_MULTIPLIER,
-  DEFAULT_DELOAD_PERCENT,
+  defaultDeloadPercentFor,
   DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
   DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   DELOAD_PERCENT_MAX,
@@ -1467,7 +1467,9 @@ function ActiveWorkoutExerciseCard({
                               defaultValue: 'Deload %',
                             }
                           )}
-                          placeholder={String(DEFAULT_DELOAD_PERCENT)}
+                          placeholder={String(
+                            defaultDeloadPercentFor(editMode)
+                          )}
                           style={{
                             height: 38,
                             fontSize: 14,
@@ -1536,7 +1538,7 @@ function ActiveWorkoutExerciseCard({
                       {isDoubleProgression
                         ? t('activeWorkout.progression.failureHintDouble', {
                             defaultValue:
-                              'Missed: a set below the bottom, or no more reps than last time at this weight. After more misses in a row than allowed, the next session drops by the deload % (10% if empty) and restarts at the bottom. An AMRAP (or failure) last set reaching the bonus reps multiplies the next increase (2× if empty).',
+                              'Missed: a set below the bottom, or no more reps than last time at this weight. After more misses in a row than allowed, the next session drops by the deload % (5% if empty) and the reps keep climbing. An AMRAP (or failure) last set reaching the bonus reps multiplies the next increase (2× if empty).',
                           })
                         : t('activeWorkout.progression.failureHint', {
                             defaultValue:

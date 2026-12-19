@@ -608,7 +608,7 @@ const presetProgressionFields = {
     .nullable()
     .optional()
     .describe(
-      'Percent taken off the weight on a deload, rounded down to a loadable weight. Null = 10'
+      'Percent taken off the weight on a deload, rounded down to a loadable weight. Null = 10 (5 for double_progression)'
     ),
   amrap_bonus_reps: z.coerce
     .number()

@@ -48,7 +48,7 @@ import {
   AMRAP_BONUS_MULTIPLIER_MAX,
   AMRAP_BONUS_REPS_MAX,
   DEFAULT_AMRAP_BONUS_MULTIPLIER,
-  DEFAULT_DELOAD_PERCENT,
+  defaultDeloadPercentFor,
   DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
   DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   DELOAD_PERCENT_MAX,
@@ -950,7 +950,7 @@ export const SortableExerciseItem = ({
                       isDoubleProgression
                         ? t(
                             'exercises.sortableExerciseItem.deloadHintDouble',
-                            'Missed: a set below the bottom, or no more reps than last time at this weight. A deload restarts at the bottom.'
+                            'Missed: a set below the bottom, or no more reps than last time at this weight. A deload takes 5% off if left empty, and the reps keep climbing.'
                           )
                         : t(
                             'exercises.sortableExerciseItem.deloadHint',
@@ -992,7 +992,9 @@ export const SortableExerciseItem = ({
                         'exercises.sortableExerciseItem.deloadPercent',
                         'Deload %'
                       )}
-                      placeholder={String(DEFAULT_DELOAD_PERCENT)}
+                      placeholder={String(
+                        defaultDeloadPercentFor(progressionMode)
+                      )}
                       disabled={failuresAllowed.trim() === ''}
                       {...failureSettingInput(
                         'deload_percent',

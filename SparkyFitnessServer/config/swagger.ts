@@ -1309,7 +1309,7 @@ const options = {
                     minimum: 1,
                     maximum: 50,
                     description:
-                      'Percent taken off the weight on a deload, rounded down to a loadable weight. Null = 10.',
+                      'Percent taken off the weight on a deload, rounded down to a loadable weight. Null = 10 (5 for double progression).',
                   },
                   amrap_bonus_reps: {
                     type: 'integer',

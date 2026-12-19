@@ -9,7 +9,7 @@ import {
   isWarmupSetType,
   RIR_MIN,
   DEFAULT_AMRAP_BONUS_MULTIPLIER,
-  DEFAULT_DELOAD_PERCENT,
+  defaultDeloadPercentFor,
   DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
   DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   decideAdaptiveAdjustment,
@@ -210,7 +210,7 @@ function formatPresetProgression(ex: WorkoutPresetExerciseRow): string | null {
   if (isSet(ex.failures_allowed)) {
     parts.push(
       `failures_allowed ${ex.failures_allowed}`,
-      `deload_percent ${ex.deload_percent ?? DEFAULT_DELOAD_PERCENT}`
+      `deload_percent ${ex.deload_percent ?? defaultDeloadPercentFor(mode)}`
     );
   }
   if (isSet(ex.amrap_bonus_reps)) {

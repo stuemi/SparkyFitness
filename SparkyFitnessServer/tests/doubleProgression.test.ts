@@ -173,8 +173,30 @@ describe('double progression: missed sessions', () => {
     expect(result.consecutiveFailures).toBe(3);
     // 36 kg rounded down to a loadable 2.5 kg step.
     expect(result.suggestedWeight).toBe(35);
-    expect(result.suggestedRepGoal).toBe(8);
-    expect(result.repTargets).toEqual([8, 8, 8]);
+    // With less weight the reps keep climbing from the last session.
+    expect(result.repTargets).toEqual([11, 10, 10]);
+  });
+
+  it('takes 5% off when no deload percentage is set', () => {
+    // 3 misses at 42.5 kg after reaching the top at 40 kg; two allowed.
+    const result = evaluateProgression(
+      { ...config, failuresAllowed: 2 },
+      lastSession(
+        42.5,
+        [9, 8, 8],
+        [
+          session(42.5, [9, 8, 8]),
+          session(42.5, [9, 9, 8]),
+          session(42.5, [9, 9, 8]),
+          session(42.5, [8, 7, 6]),
+        ]
+      )
+    );
+    expect(result.status).toBe('DELOAD');
+    expect(result.loadFactor).toBeCloseTo(0.95);
+    // 40.375 kg rounded down: back to the 40 kg the sets reached the top with.
+    expect(result.suggestedWeight).toBe(40);
+    expect(result.repTargets).toEqual([10, 9, 9]);
   });
 
   it('ends the run of misses at a session with more reps', () => {

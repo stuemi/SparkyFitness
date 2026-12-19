@@ -10702,7 +10702,7 @@
       "repRangeMax": "Top of the range",
       "repStep": "Rep step / session",
       "repStepHint": "Reps go up at most to the top of the range.",
-      "deloadHintDouble": "Missed: a set below the bottom, or no more reps than last time at this weight. A deload restarts at the bottom.",
+      "deloadHintDouble": "Missed: a set below the bottom, or no more reps than last time at this weight. A deload takes 5% off if left empty, and the reps keep climbing.",
       "doubleProgressionTitle": "Double Progression (Rep Range, Then Weight)",
       "doubleProgressionExplained": "Work through a rep range set by set. Each set aims for last time's reps plus the rep step, up to the top of the range. Once every working set reaches the top, the weight goes up by your increment and the sets start again at the bottom.",
       "bestForDoubleProgression": "• Best for: Machines, dumbbells and accessories where small weight jumps are hard.",

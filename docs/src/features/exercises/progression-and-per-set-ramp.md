@@ -104,7 +104,7 @@ Double progression works through a rep range, for example 8 to 12 reps, before i
 
 In the mobile app, edit a preset, tap **Progression** on an exercise and choose **Double**; the same fields appear there.
 
-A session counts as a **miss** when a set falls below the bottom of the range, or when it has no more reps in total than the last session at the same weight. Misses use the deload settings below; after a deload the sets start again at the bottom. When adaptive coaching adds weight on its own, the sets start at the bottom too.
+A session counts as a **miss** when a set falls below the bottom of the range, or when it has no more reps in total than the last session at the same weight. Misses use the deload settings below, with 5% when **Deload %** is left empty (about one weight step back); after a deload the reps keep climbing from where they were, since with less weight you manage at least as many. When adaptive coaching adds weight on its own, the sets start at the bottom too.
 
 ### Missed sessions and deloads
 
@@ -113,7 +113,7 @@ By default, a session that misses the goal holds the weight, however many times 
 | Setting                  | What it does                                                                                                                                                                                         |
 | :----------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Misses before deload** | How many sessions in a row may miss the goal. A miss holds the weight; once more sessions in a row miss than this, the next workout is deloaded. 0 deloads after the first miss. Empty turns it off. |
-| **Deload %**             | How much the deload takes off each working set's previous weight, rounded **down** to a loadable weight (2.5 kg or 5 lb steps). Empty means 10%.                                                     |
+| **Deload %**             | How much the deload takes off each working set's previous weight, rounded **down** to a loadable weight (2.5 kg or 5 lb steps). Empty means 10% (5% for Double Progression).                         |
 
 The count is worked out from your recent sessions of the exercise (up to the last six), so editing or deleting a session corrects it. A session that meets the goal, or one at a different weight (an increase, or the deload itself), starts the count again. With **Misses before deload** set to 3, for example, three misses at 100 kg hold the weight and a fourth starts the next workout at 90 kg.
 

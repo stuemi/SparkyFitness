@@ -1,7 +1,7 @@
 import {
   CompletedSetHistory,
   DEFAULT_AMRAP_BONUS_MULTIPLIER,
-  DEFAULT_DELOAD_PERCENT,
+  defaultDeloadPercentFor,
   DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
   DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   ExerciseProgressionConfig,
@@ -249,7 +249,8 @@ function failureOutcome(
   }
   const failures = missedInARow ?? consecutiveFailures(config, lastPerformance);
   if (failures > config.failuresAllowed) {
-    const percent = config.deloadPercent ?? DEFAULT_DELOAD_PERCENT;
+    const percent =
+      config.deloadPercent ?? defaultDeloadPercentFor(config.progressionMode);
     const loadFactor = 1 - percent / 100;
     const deloaded = deloadedWeight(
       lastPerformance.baseWeight,
@@ -607,7 +608,8 @@ function climbingRepTargets(
  * by the rep step; once every working set reached the top, the weight goes up
  * by the increment and the sets start again at the bottom. Missed sessions
  * (see {@link doubleProgressionMissed}) hold the weight and, past the
- * failures allowed, deload, after which the sets start at the bottom too.
+ * failures allowed, deload (5% unless set); the reps keep climbing after a
+ * deload, as with less weight the lifter manages at least as many.
  */
 function evaluateDoubleProgression(
   config: ExerciseProgressionConfig,
@@ -677,16 +679,11 @@ function evaluateDoubleProgression(
     holdMessage,
     missed
   );
-  if (outcome == null) {
-    return { ...holdBase, status: 'MAINTAIN_TARGET', message: holdMessage };
-  }
-  return outcome.status === 'DELOAD'
-    ? {
-        ...outcome,
-        suggestedRepGoal: range.bottom,
-        repTargets: fromBottom,
-      }
-    : outcome;
+  // A deload keeps the climbing targets: with less weight the lifter
+  // manages at least as many reps as at the heavier one.
+  return (
+    outcome ?? { ...holdBase, status: 'MAINTAIN_TARGET', message: holdMessage }
+  );
 }
 
 /**
