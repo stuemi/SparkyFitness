@@ -98,6 +98,9 @@ export interface WorkoutDraftExercise {
   deloadPercent?: number | null;
   amrapBonusReps?: number | null;
   amrapBonusMultiplier?: number | null;
+  /** Double progression: bottom of the rep range and the rep step. */
+  repRangeMin?: number | null;
+  repStep?: number | null;
   /** Gym machine (#3990), preset forms only. Null = none. */
   machineId?: string | null;
   /** The linked machine for display; follows machineId. */

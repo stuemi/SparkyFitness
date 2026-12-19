@@ -51,6 +51,9 @@ export type ExerciseProgressionPatch = {
   deloadPercent?: number | null;
   amrapBonusReps?: number | null;
   amrapBonusMultiplier?: number | null;
+  /** Double progression: bottom of the rep range and the rep step. */
+  repRangeMin?: number | null;
+  repStep?: number | null;
   /** Gym machine (#3990) and its details for display; set together. */
   machineId?: string | null;
   machine?: PresetExerciseMachine | null;
@@ -234,6 +237,8 @@ export function draftExercisesReducer(
           deloadPercent: null,
           amrapBonusReps: null,
           amrapBonusMultiplier: null,
+          repRangeMin: null,
+          repStep: null,
           sets: [
             {
               clientId: action.setClientId,

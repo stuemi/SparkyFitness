@@ -102,6 +102,8 @@ Double progression works through a rep range, for example 8 to 12 reps, before i
 | **Rep step / session** | Reps each set goes up by. Reps go up at most to the top of the range. |
 | **Increment**          | The weight added once every set reaches the top.                      |
 
+In the mobile app, edit a preset, tap **Progression** on an exercise and choose **Double**; the same fields appear there.
+
 A session counts as a **miss** when a set falls below the bottom of the range, or when it has no more reps in total than the last session at the same weight. Misses use the deload settings below; after a deload the sets start again at the bottom. When adaptive coaching adds weight on its own, the sets start at the bottom too.
 
 ### Missed sessions and deloads
