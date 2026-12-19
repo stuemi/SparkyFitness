@@ -31,6 +31,7 @@ import {
   adaptiveAdjustmentForProgression,
   applyDeloadFactorKg,
   distributeProgressionReps,
+  doubleProgressionRestartReps,
   evaluateProgression,
 } from './progressionEngine.ts';
 import { scaleSavedWarmupKg, type WarmupOptions } from './warmupSets.ts';
@@ -754,13 +755,28 @@ export function resolveLiveSetTargets(
     : adaptive.addIncrement && engineIncrementKg == null
       ? adaptiveIncrementKgFor(config, weightUnit)
       : engineIncrementKg;
+  const workingSetCount = exercise.sets.filter(
+    (s) => !isWarmupOrDropSetType(s.set_type)
+  ).length;
+  // A weight increase adaptive coaching adds on its own starts a double
+  // progression's sets at the bottom of the range, as the engine's does.
+  const adaptiveRaisedDoubleProgression =
+    config?.progression_mode === 'double_progression' &&
+    config.rep_goal != null &&
+    engineIncrementKg == null &&
+    progressionIncrementKg != null;
   const progressionRepTargets = adaptive.blockIncrease
     ? null
-    : distributeProgressionReps(
-        progression,
-        config?.progression_mode ?? 'rep_goal',
-        exercise.sets.filter((s) => !isWarmupOrDropSetType(s.set_type)).length
-      );
+    : adaptiveRaisedDoubleProgression
+      ? doubleProgressionRestartReps(
+          { repGoal: config.rep_goal, repRangeMin: config.rep_range_min },
+          workingSetCount
+        )
+      : distributeProgressionReps(
+          progression,
+          config?.progression_mode ?? 'rep_goal',
+          workingSetCount
+        );
   const rampIncrementKg =
     (sources.workoutFormat ?? 'standard') === 'standard'
       ? (config?.ramp_increment ?? null)
@@ -801,10 +817,12 @@ function adaptiveIncrementKgFor(
   config: LiveExerciseConfig | undefined,
   weightUnit: 'kg' | 'lbs'
 ): number {
+  // Double progression's increment is always the weight step.
   if (
     config?.increment_value != null &&
-    (config.increment_type ?? 'weight') === 'weight' &&
-    config.progression_mode !== 'step_load'
+    (config.progression_mode === 'double_progression' ||
+      ((config.increment_type ?? 'weight') === 'weight' &&
+        config.progression_mode !== 'step_load'))
   ) {
     return Number(config.increment_value);
   }

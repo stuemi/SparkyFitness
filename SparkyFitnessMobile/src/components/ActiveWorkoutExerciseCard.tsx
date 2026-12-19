@@ -513,7 +513,7 @@ function ActiveWorkoutExerciseCard({
   const thumbImages = exercise.exercise_snapshot?.images ?? [];
   const opensImageViewer = isLive && thumbImages.length > 0;
   const [editMode, setEditMode] = useState<
-    'rep_goal' | 'fixed' | 'step_load' | 'manual'
+    'rep_goal' | 'fixed' | 'step_load' | 'manual' | 'double_progression'
   >(exercise.progression_mode ?? 'rep_goal');
   const [editRepGoal, setEditRepGoal] = useState<string>(
     exercise.rep_goal != null ? String(exercise.rep_goal) : ''

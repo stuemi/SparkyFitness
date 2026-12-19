@@ -999,7 +999,8 @@ export interface WorkoutCardExercise {
   editCaloriesText?: string;
 
   // Progression & Equipment Fields
-  progression_mode?: 'rep_goal' | 'fixed' | 'step_load' | 'manual' | null;
+  progression_mode?:
+    'rep_goal' | 'fixed' | 'step_load' | 'manual' | 'double_progression' | null;
   rep_goal?: number | null;
   increment_type?: 'weight' | 'reps' | null;
   increment_value?: number | null;
@@ -2379,7 +2380,8 @@ interface CanonicalPresetExercise {
   image_url: string | null;
   sort_order: number;
   superset_group: number | null;
-  progression_mode?: 'rep_goal' | 'fixed' | 'step_load' | 'manual' | null;
+  progression_mode?:
+    'rep_goal' | 'fixed' | 'step_load' | 'manual' | 'double_progression' | null;
   rep_goal?: number | null;
   increment_type?: 'weight' | 'reps' | null;
   increment_value?: number | null;

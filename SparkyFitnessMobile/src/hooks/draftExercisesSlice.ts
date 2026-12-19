@@ -39,7 +39,8 @@ export function generateClientId(): string {
 }
 
 export type ExerciseProgressionPatch = {
-  progressionMode?: 'rep_goal' | 'fixed' | 'step_load' | 'manual' | null;
+  progressionMode?:
+    'rep_goal' | 'fixed' | 'step_load' | 'manual' | 'double_progression' | null;
   repGoal?: number | null;
   incrementType?: 'weight' | 'reps' | null;
   incrementValue?: number | null;

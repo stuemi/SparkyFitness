@@ -15,9 +15,7 @@ interface WorkoutSplitExerciseBase {
   /** free-exercise-db id, saved as the library exercise's `source_id`. */
   exerciseId: string;
   sets: number;
-  // TODO(double progression, step 2): drop the Exclude once the preset and
-  // program contracts accept 'double_progression'.
-  progressionMode: Exclude<ProgressionMode, 'double_progression'>;
+  progressionMode: ProgressionMode;
   /** How much heavier the next session is after a progression, in kg. */
   incrementKg: number;
   /** Exercises sharing a number are done back to back. */

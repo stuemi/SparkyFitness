@@ -3,6 +3,7 @@ import {
   distributeProgressionReps,
   evaluateProgression,
   resolveLiveSetTargets,
+  type ExerciseCoachingSignal,
   type ExerciseProgressionConfig,
   type ExerciseRecentSessionSet,
   type ExerciseSessionPerformance,
@@ -279,5 +280,34 @@ describe('double progression in the live set targets', () => {
     );
     expect(targets.progression?.status).toBe('MAINTAIN_TARGET');
     expect(targets.values.slice(1).map((v) => v.reps)).toEqual([11, 11, 10]);
+  });
+  it('starts at the bottom when adaptive coaching adds the weight step', () => {
+    const tooEasyTwice: ExerciseCoachingSignal = {
+      exercise_id: 'lib-1',
+      last_performed_date: '2026-12-15',
+      days_since_last_performed: 3,
+      last_difficulty: 'too_easy',
+      last_pain: null,
+      too_easy_streak: 2,
+      too_hard_streak: 0,
+      pain_streak: 0,
+      avg_rpe: null,
+      avg_rir: null,
+      sessions_in_variation_window: 1,
+    };
+    const targets = resolveLiveSetTargets(
+      exercise,
+      previous(40, [10, 9, 9]),
+      {
+        ...sources,
+        // The preset's own 5 kg step, although a rep increment type is stored.
+        exerciseConfigs: { 'ex-1': { ...liveConfig, increment_value: 5 } },
+        coachingSignals: { 'lib-1': tooEasyTwice },
+      },
+      []
+    );
+    expect(targets.progressionIncrementKg).toBe(5);
+    expect(targets.values.slice(1).map((v) => v.weight)).toEqual([45, 45, 45]);
+    expect(targets.values.slice(1).map((v) => v.reps)).toEqual([8, 8, 8]);
   });
 });

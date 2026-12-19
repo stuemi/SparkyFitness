@@ -107,6 +107,6 @@ When you finish a workout on mobile, the app offers to update the preset if what
 
 ## AI assistant & MCP
 
-The AI assistant can create and edit presets with these settings, including `failures_allowed`, `deload_percent`, `amrap_bonus_reps` and `amrap_bonus_multiplier`. `ramp_increment` and a weight `increment_value` are in kilograms; for example "+10 lb per set" is `ramp_increment: 4.54`. When the assistant updates a preset's exercise list, any setting it leaves out keeps its current value. See the [exercise tool reference](/developer/mcp/exercise).
+The AI assistant can create and edit presets with these settings, including `failures_allowed`, `deload_percent`, `amrap_bonus_reps`, `amrap_bonus_multiplier` and, for double progression, `rep_range_min` and `rep_step`. `ramp_increment` and a weight `increment_value` are in kilograms; for example "+10 lb per set" is `ramp_increment: 4.54`. When the assistant updates a preset's exercise list, any setting it leaves out keeps its current value. See the [exercise tool reference](/developer/mcp/exercise).
 
 Next step: [Exercise Diary](/features/diary/exercise) to carry on from here.

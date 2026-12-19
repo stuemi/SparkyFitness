@@ -38,6 +38,10 @@ export const AMRAP_BONUS_MULTIPLIER_MAX = 5;
 export const AMRAP_BONUS_REPS_MAX = 100;
 /** Reps a double progression set goes up by when no rep step was set. */
 export const DEFAULT_DOUBLE_PROGRESSION_REP_STEP = 1;
+/** Highest bottom of a double progression rep range. */
+export const REP_RANGE_MIN_MAX = 100;
+/** Highest double progression rep step. */
+export const REP_STEP_MAX = 10;
 
 export const exerciseProgressionConfigSchema = z.object({
   progressionMode: progressionModeSchema.default('rep_goal').optional(),

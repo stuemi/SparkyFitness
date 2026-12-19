@@ -10,6 +10,8 @@ import {
   DELOAD_PERCENT_MAX,
   DELOAD_PERCENT_MIN,
   FAILURES_ALLOWED_MAX,
+  REP_RANGE_MIN_MAX,
+  REP_STEP_MAX,
 } from '../../types/progression.ts';
 import {
   EXERCISE_SESSION_MAX_EXERCISES,
@@ -52,7 +54,7 @@ export const workoutPresetExerciseResponseSchema = z.object({
   superset_group: z.number().int().nullable(),
   // Progression & Equipment Fields
   progression_mode: z
-    .enum(['rep_goal', 'fixed', 'step_load', 'manual'])
+    .enum(['rep_goal', 'fixed', 'step_load', 'manual', 'double_progression'])
     .nullable()
     .optional(),
   rep_goal: z.number().int().nullable().optional(),
@@ -74,6 +76,13 @@ export const workoutPresetExerciseResponseSchema = z.object({
   deload_percent: z.number().nullable().optional(),
   amrap_bonus_reps: z.number().int().nullable().optional(),
   amrap_bonus_multiplier: z.number().nullable().optional(),
+  /**
+   * Double progression: bottom of the rep range (rep_goal is the top) and the
+   * reps each set goes up by; null rep_step = 1. Optional: older servers omit
+   * them.
+   */
+  rep_range_min: z.number().int().nullable().optional(),
+  rep_step: z.number().int().nullable().optional(),
   /**
    * Library equipment for this exercise. Warm-up rounding uses it to pick the
    * dumbbell step instead of the plate step. Optional: older servers omit it.
@@ -151,7 +160,7 @@ export const workoutPresetExerciseRequestSchema = z
     superset_group: z.number().int().nullable().optional(),
     // Progression & Equipment Fields
     progression_mode: z
-      .enum(['rep_goal', 'fixed', 'step_load', 'manual'])
+      .enum(['rep_goal', 'fixed', 'step_load', 'manual', 'double_progression'])
       .nullable()
       .optional(),
     rep_goal: z.number().int().positive().nullable().optional(),
@@ -192,6 +201,21 @@ export const workoutPresetExerciseRequestSchema = z
       .max(AMRAP_BONUS_MULTIPLIER_MAX)
       .nullable()
       .optional(),
+    // Double progression; ranges match the table checks.
+    rep_range_min: z
+      .number()
+      .int()
+      .positive()
+      .max(REP_RANGE_MIN_MAX)
+      .nullable()
+      .optional(),
+    rep_step: z
+      .number()
+      .int()
+      .positive()
+      .max(REP_STEP_MAX)
+      .nullable()
+      .optional(),
     /**
      * Gym machine (#3990). Left out keeps the link the same exercise had
      * before the save (older apps don't send it); null clears it.
@@ -210,6 +234,26 @@ export const workoutPresetExerciseRequestSchema = z
         message: 'Rep increment must be a whole number integer',
         path: ['increment_value'],
       });
+    }
+    // Double progression needs the top of the range (rep_goal), and the
+    // bottom may not be above it.
+    if (val.progression_mode === 'double_progression') {
+      if (val.rep_goal == null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Double progression needs a rep goal (top of the range)',
+          path: ['rep_goal'],
+        });
+      } else if (
+        val.rep_range_min != null &&
+        val.rep_range_min > val.rep_goal
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'The bottom of the rep range may not be above the rep goal',
+          path: ['rep_range_min'],
+        });
+      }
     }
   });
 

@@ -502,7 +502,7 @@ interface DoubleProgressionRange {
  * never above it.
  */
 function doubleProgressionRange(
-  config: ExerciseProgressionConfig
+  config: Pick<ExerciseProgressionConfig, 'repGoal' | 'repRangeMin' | 'repStep'>
 ): DoubleProgressionRange {
   const top = config.repGoal ?? 8;
   return {
@@ -510,6 +510,18 @@ function doubleProgressionRange(
     bottom: Math.min(config.repRangeMin ?? top, top),
     step: config.repStep ?? DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   };
+}
+
+/**
+ * Double progression: every working set at the bottom of the range, where the
+ * sets start after any weight increase or deload.
+ */
+export function doubleProgressionRestartReps(
+  config: Pick<ExerciseProgressionConfig, 'repGoal' | 'repRangeMin'>,
+  workingSetCount: number
+): number[] {
+  const { bottom } = doubleProgressionRange(config);
+  return Array.from({ length: workingSetCount }, () => bottom);
 }
 
 function totalReps(sets: readonly CompletedSetHistory[]): number {
@@ -595,10 +607,7 @@ function evaluateDoubleProgression(
   const validSets = countedSets(lastPerformance.sets);
   const totalRepsAchieved = totalReps(validSets);
   const repDifference = totalRepsAchieved - config.targetSets * range.top;
-  const fromBottom = Array.from(
-    { length: config.targetSets },
-    () => range.bottom
-  );
+  const fromBottom = doubleProgressionRestartReps(config, config.targetSets);
 
   if (sessionMeetsGoal(config, lastPerformance.sets)) {
     const multiplier = amrapBonusMultiplier(config, lastPerformance.sets);

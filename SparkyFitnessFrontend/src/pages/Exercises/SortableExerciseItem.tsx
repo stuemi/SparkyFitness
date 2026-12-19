@@ -122,7 +122,13 @@ export type WorkoutSetField =
   | 'rpe';
 interface SortableExerciseItemProps {
   ex: SortableExerciseItemData & {
-    progression_mode?: 'rep_goal' | 'fixed' | 'step_load' | 'manual' | null;
+    progression_mode?:
+      | 'rep_goal'
+      | 'fixed'
+      | 'step_load'
+      | 'manual'
+      | 'double_progression'
+      | null;
     rep_goal?: number | null;
     increment_type?: 'weight' | 'reps' | null;
     increment_value?: number | null;
@@ -248,7 +254,7 @@ export const SortableExerciseItem = ({
 
   // Local React State
   const [progressionMode, setProgressionMode] = useState<
-    'rep_goal' | 'fixed' | 'step_load' | 'manual'
+    'rep_goal' | 'fixed' | 'step_load' | 'manual' | 'double_progression'
   >(ex.progression_mode ?? 'rep_goal');
   const [repGoal, setRepGoal] = useState<string>(
     ex.rep_goal != null ? String(ex.rep_goal) : ''
@@ -349,7 +355,7 @@ export const SortableExerciseItem = ({
   };
 
   const handleModeChange = (
-    val: 'rep_goal' | 'fixed' | 'step_load' | 'manual'
+    val: 'rep_goal' | 'fixed' | 'step_load' | 'manual' | 'double_progression'
   ) => {
     setProgressionMode(val);
     if (val === 'step_load') {
@@ -707,7 +713,11 @@ export const SortableExerciseItem = ({
                   onChange={(e) =>
                     handleModeChange(
                       e.target.value as
-                        'rep_goal' | 'fixed' | 'step_load' | 'manual'
+                        | 'rep_goal'
+                        | 'fixed'
+                        | 'step_load'
+                        | 'manual'
+                        | 'double_progression'
                     )
                   }
                 >

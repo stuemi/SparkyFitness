@@ -1328,6 +1328,22 @@ const options = {
                     description:
                       'Multiple of the increment the AMRAP bonus adds. Null = 2.',
                   },
+                  rep_range_min: {
+                    type: 'integer',
+                    nullable: true,
+                    minimum: 1,
+                    maximum: 100,
+                    description:
+                      'Double progression only: bottom of the rep range; rep_goal is the top. Null = rep_goal.',
+                  },
+                  rep_step: {
+                    type: 'integer',
+                    nullable: true,
+                    minimum: 1,
+                    maximum: 10,
+                    description:
+                      'Double progression only: reps each working set goes up by per session. Null = 1.',
+                  },
                   sets: {
                     type: 'array',
                     items: { $ref: '#/components/schemas/WorkoutSet' },
