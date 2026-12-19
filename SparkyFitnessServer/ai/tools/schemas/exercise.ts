@@ -541,7 +541,7 @@ const presetProgressionFields = {
     .nullable()
     .optional()
     .describe(
-      'double_progression only: bottom of the rep range, at most rep_goal. Null = rep_goal'
+      'double_progression only: bottom of the rep range, at most rep_goal. Null = 8 (and a null rep_goal = 12)'
     ),
   rep_step: z.coerce
     .number()

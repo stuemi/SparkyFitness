@@ -87,7 +87,7 @@ Warm-up sets are never counted. Warm-ups saved in the preset follow the first wo
 
 Double progression works through a rep range, for example 8 to 12 reps, before it adds weight:
 
-1. Each working set aims for last time's reps plus the **Rep step** (1 if left empty), never above the top of the range.
+1. Each working set aims for last time's reps plus the **Rep step** (1 if left empty), never above the top of the range. A range left empty is 8 to 12, as the grey hints in the editor show.
 2. Once every working set reaches the top, the next workout adds the increment to the weight and every set starts again at the bottom of the range.
 
 | Workout | You lift (40 kg) | Next workout       |

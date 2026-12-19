@@ -1334,7 +1334,7 @@ const options = {
                     minimum: 1,
                     maximum: 100,
                     description:
-                      'Double progression only: bottom of the rep range; rep_goal is the top. Null = rep_goal.',
+                      'Double progression only: bottom of the rep range; rep_goal is the top (null = 12). Null = 8.',
                   },
                   rep_step: {
                     type: 'integer',

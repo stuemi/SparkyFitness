@@ -102,13 +102,24 @@ describe('double progression: weight goes up once every set reached the top', ()
     expect(result.repTargets).toEqual([12, 12, 8]);
   });
 
-  it('treats a missing bottom as the top', () => {
+  it('uses 8 to 12 when the range is left empty, as the editors show', () => {
+    const empty = { ...config, repGoal: null, repRangeMin: null };
+    const atTop = evaluateProgression(empty, lastSession(40, [12, 12, 12]));
+    expect(atTop.status).toBe('PROGRESSION_WEIGHT_INCREASE');
+    expect(atTop.repTargets).toEqual([8, 8, 8]);
+
+    const climbing = evaluateProgression(empty, lastSession(40, [11, 10, 9]));
+    expect(climbing.status).toBe('PROGRESSION_REPS_INCREASE');
+    expect(climbing.repTargets).toEqual([12, 11, 10]);
+  });
+
+  it('keeps an empty bottom under a lower top', () => {
     const result = evaluateProgression(
-      { ...config, repRangeMin: null },
-      lastSession(40, [12, 12, 12])
+      { ...config, repGoal: 6, repRangeMin: null },
+      lastSession(40, [6, 6, 6])
     );
     expect(result.status).toBe('PROGRESSION_WEIGHT_INCREASE');
-    expect(result.repTargets).toEqual([12, 12, 12]);
+    expect(result.repTargets).toEqual([6, 6, 6]);
   });
 });
 
@@ -268,6 +279,22 @@ describe('double progression in the live set targets', () => {
     expect(targets.values.slice(1).map((v) => v.weight)).toEqual([
       42.5, 42.5, 42.5,
     ]);
+    expect(targets.values.slice(1).map((v) => v.reps)).toEqual([8, 8, 8]);
+  });
+
+  it('works with the range left empty (8 to 12)', () => {
+    const targets = resolveLiveSetTargets(
+      exercise,
+      previous(40, [12, 12, 12]),
+      {
+        ...sources,
+        exerciseConfigs: {
+          'ex-1': { ...liveConfig, rep_goal: null, rep_range_min: null },
+        },
+      },
+      []
+    );
+    expect(targets.progressionIncrementKg).toBe(2.5);
     expect(targets.values.slice(1).map((v) => v.reps)).toEqual([8, 8, 8]);
   });
 

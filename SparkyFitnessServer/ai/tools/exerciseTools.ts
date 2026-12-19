@@ -10,6 +10,7 @@ import {
   RIR_MIN,
   DEFAULT_AMRAP_BONUS_MULTIPLIER,
   DEFAULT_DELOAD_PERCENT,
+  DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
   DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   decideAdaptiveAdjustment,
   gymMachineTitle,
@@ -184,14 +185,17 @@ type WorkoutPresetExerciseRow = {
 // fixed mode) the engine never fires, so the stored defaults would be noise.
 function formatPresetProgression(ex: WorkoutPresetExerciseRow): string | null {
   const mode = ex.progression_mode ?? 'rep_goal';
-  if (mode === 'manual' || (!isSet(ex.rep_goal) && mode !== 'fixed')) {
+  if (
+    mode === 'manual' ||
+    (!isSet(ex.rep_goal) && mode !== 'fixed' && mode !== 'double_progression')
+  ) {
     return null;
   }
   const parts = [`progression_mode ${mode}`];
   if (isSet(ex.rep_goal)) parts.push(`rep_goal ${ex.rep_goal}`);
   if (mode === 'double_progression') {
     parts.push(
-      `rep_range_min ${ex.rep_range_min ?? ex.rep_goal}`,
+      `rep_range_min ${ex.rep_range_min ?? DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min}`,
       `rep_step ${ex.rep_step ?? DEFAULT_DOUBLE_PROGRESSION_REP_STEP}`
     );
   }

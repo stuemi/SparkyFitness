@@ -5,7 +5,8 @@
 -- the reps per set that trigger the weight increase, so it is the top of the
 -- range. Both new columns are nullable, so existing presets are unchanged.
 --
--- rep_range_min: bottom of the rep range; null = the rep goal.
+-- rep_range_min: bottom of the rep range; null = 8 (and a null rep_goal
+-- counts as 12 in this mode, as an empty fixed-mode goal counts as 8).
 -- rep_step: reps each working set goes up by from one session to the next;
 -- null = 1.
 -- The ranges match REP_RANGE_MIN_MAX and REP_STEP_MAX in
@@ -34,5 +35,5 @@ BEGIN
   END IF;
 END $$;
 
-COMMENT ON COLUMN public.workout_preset_exercises.rep_range_min IS 'Double progression: bottom of the rep range (rep_goal is the top); null = the rep goal';
+COMMENT ON COLUMN public.workout_preset_exercises.rep_range_min IS 'Double progression: bottom of the rep range (rep_goal is the top, null = 12); null = 8';
 COMMENT ON COLUMN public.workout_preset_exercises.rep_step IS 'Double progression: reps each working set goes up by per session; null = 1';

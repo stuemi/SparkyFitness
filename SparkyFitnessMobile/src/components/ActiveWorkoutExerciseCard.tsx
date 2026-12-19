@@ -70,6 +70,7 @@ import {
   AMRAP_BONUS_REPS_MAX,
   DEFAULT_AMRAP_BONUS_MULTIPLIER,
   DEFAULT_DELOAD_PERCENT,
+  DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
   DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   DELOAD_PERCENT_MAX,
   DELOAD_PERCENT_MIN,
@@ -1141,8 +1142,12 @@ function ActiveWorkoutExerciseCard({
                       ? t('activeWorkout.progression.doubleSummary', {
                           defaultValue:
                             'Double · {{min}}–{{max}} reps · +{{value}} {{unit}}',
-                          min: editRepRangeMin || editRepGoal || '–',
-                          max: editRepGoal || '–',
+                          min:
+                            editRepRangeMin ||
+                            String(DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min),
+                          max:
+                            editRepGoal ||
+                            String(DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.max),
                           value: editIncrementValue,
                           unit: weightUnit,
                         })
@@ -1293,7 +1298,9 @@ function ActiveWorkoutExerciseCard({
                                   'activeWorkout.progression.repRangeMin',
                                   { defaultValue: 'Bottom of the range' }
                                 )}
-                                placeholder="8"
+                                placeholder={String(
+                                  DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min
+                                )}
                                 style={{
                                   height: 38,
                                   fontSize: 14,
@@ -1324,7 +1331,9 @@ function ActiveWorkoutExerciseCard({
                             }
                             placeholder={
                               isDoubleProgression
-                                ? '12'
+                                ? String(
+                                    DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.max
+                                  )
                                 : editMode === 'fixed'
                                   ? '8'
                                   : '75'

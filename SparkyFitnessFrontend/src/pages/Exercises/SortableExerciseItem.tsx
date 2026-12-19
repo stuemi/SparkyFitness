@@ -49,6 +49,7 @@ import {
   AMRAP_BONUS_REPS_MAX,
   DEFAULT_AMRAP_BONUS_MULTIPLIER,
   DEFAULT_DELOAD_PERCENT,
+  DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
   DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   DELOAD_PERCENT_MAX,
   DELOAD_PERCENT_MIN,
@@ -808,7 +809,9 @@ export const SortableExerciseItem = ({
                           'exercises.sortableExerciseItem.repRangeMin',
                           'Bottom of the range'
                         )}
-                        placeholder="8"
+                        placeholder={String(
+                          DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min
+                        )}
                         {...failureSettingInput(
                           'rep_range_min',
                           repRangeMin,
@@ -823,7 +826,9 @@ export const SortableExerciseItem = ({
                           'exercises.sortableExerciseItem.repRangeMax',
                           'Top of the range'
                         )}
-                        placeholder="12"
+                        placeholder={String(
+                          DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.max
+                        )}
                         value={repGoal}
                         onChange={(e) => handleRepGoalChange(e.target.value)}
                       />

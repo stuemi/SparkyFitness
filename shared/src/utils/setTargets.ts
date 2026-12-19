@@ -543,7 +543,15 @@ export function evaluateExerciseProgression(
   weightUnit: 'kg' | 'lbs',
   earlierSessions?: readonly (readonly ExerciseRecentSessionSet[])[]
 ): ProgressionEvaluationResult | null {
-  if (!config.rep_goal && config.progression_mode !== 'fixed') return null;
+  // Fixed mode and double progression work with their defaults when no rep
+  // goal is set; the other modes have nothing to progress against.
+  if (
+    !config.rep_goal &&
+    config.progression_mode !== 'fixed' &&
+    config.progression_mode !== 'double_progression'
+  ) {
+    return null;
+  }
   // Target sets are working sets: warm-ups and drop sets are left out, as
   // the engine leaves them out of the goal.
   const workingSets = sets.filter((s) => !isWarmupOrDropSetType(s.set_type));
@@ -762,7 +770,6 @@ export function resolveLiveSetTargets(
   // progression's sets at the bottom of the range, as the engine's does.
   const adaptiveRaisedDoubleProgression =
     config?.progression_mode === 'double_progression' &&
-    config.rep_goal != null &&
     engineIncrementKg == null &&
     progressionIncrementKg != null;
   const progressionRepTargets = adaptive.blockIncrease

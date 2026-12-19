@@ -38,6 +38,14 @@ export const AMRAP_BONUS_MULTIPLIER_MAX = 5;
 export const AMRAP_BONUS_REPS_MAX = 100;
 /** Reps a double progression set goes up by when no rep step was set. */
 export const DEFAULT_DOUBLE_PROGRESSION_REP_STEP = 1;
+/**
+ * The double progression rep range when it is left empty, as the editors show
+ * it: the bottom when no rep_range_min is set, the top when no rep goal is.
+ */
+export const DEFAULT_DOUBLE_PROGRESSION_REP_RANGE = {
+  min: 8,
+  max: 12,
+} as const;
 /** Highest bottom of a double progression rep range. */
 export const REP_RANGE_MIN_MAX = 100;
 /** Highest double progression rep step. */
@@ -48,8 +56,10 @@ export const exerciseProgressionConfigSchema = z.object({
   targetSets: z.number().int().positive().default(3),
   repGoal: z.number().int().positive().nullable().optional(),
   /**
-   * Double progression: the bottom of the rep range. `repGoal` stays the reps
-   * per set that trigger the weight increase, so it is the top of the range.
+   * Double progression: the bottom of the rep range; null =
+   * DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min. `repGoal` stays the reps per set
+   * that trigger the weight increase, so it is the top of the range (null =
+   * DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.max).
    */
   repRangeMin: z.number().int().positive().nullable().optional(),
   /**

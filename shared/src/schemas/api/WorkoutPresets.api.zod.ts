@@ -8,6 +8,7 @@ import {
   AMRAP_BONUS_MULTIPLIER_MAX,
   AMRAP_BONUS_REPS_MAX,
   DELOAD_PERCENT_MAX,
+  DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
   DELOAD_PERCENT_MIN,
   FAILURES_ALLOWED_MAX,
   REP_RANGE_MIN_MAX,
@@ -78,8 +79,8 @@ export const workoutPresetExerciseResponseSchema = z.object({
   amrap_bonus_multiplier: z.number().nullable().optional(),
   /**
    * Double progression: bottom of the rep range (rep_goal is the top) and the
-   * reps each set goes up by; null rep_step = 1. Optional: older servers omit
-   * them.
+   * reps each set goes up by; null = 8 to 12 and a step of 1. Optional: older
+   * servers omit them.
    */
   rep_range_min: z.number().int().nullable().optional(),
   rep_step: z.number().int().nullable().optional(),
@@ -235,25 +236,19 @@ export const workoutPresetExerciseRequestSchema = z
         path: ['increment_value'],
       });
     }
-    // Double progression needs the top of the range (rep_goal), and the
-    // bottom may not be above it.
-    if (val.progression_mode === 'double_progression') {
-      if (val.rep_goal == null) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'Double progression needs a rep goal (top of the range)',
-          path: ['rep_goal'],
-        });
-      } else if (
-        val.rep_range_min != null &&
-        val.rep_range_min > val.rep_goal
-      ) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'The bottom of the rep range may not be above the rep goal',
-          path: ['rep_range_min'],
-        });
-      }
+    // The bottom of a double progression range may not be above its top
+    // (the rep goal, or the default top when it is left empty).
+    if (
+      val.progression_mode === 'double_progression' &&
+      val.rep_range_min != null &&
+      val.rep_range_min >
+        (val.rep_goal ?? DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.max)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'The bottom of the rep range may not be above the rep goal',
+        path: ['rep_range_min'],
+      });
     }
   });
 
