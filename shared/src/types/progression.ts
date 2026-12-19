@@ -83,6 +83,20 @@ export function doubleProgressionBottom(
   );
 }
 
+/** Lowest top of a double progression range: room for one rep of climbing. */
+export const DOUBLE_PROGRESSION_TOP_MIN = 2;
+
+/**
+ * A top typed in an editor, held within what can be saved: at least
+ * DOUBLE_PROGRESSION_TOP_MIN. Null when empty (the default top applies).
+ */
+export function boundedDoubleProgressionTop(
+  repGoal: number | null | undefined
+): number | null {
+  if (repGoal == null || Number.isNaN(repGoal)) return null;
+  return Math.max(DOUBLE_PROGRESSION_TOP_MIN, Math.trunc(repGoal));
+}
+
 /**
  * A bottom typed in an editor, held within what can be saved: a whole number
  * from 1 to one under the top. Null when empty or when the top leaves no room

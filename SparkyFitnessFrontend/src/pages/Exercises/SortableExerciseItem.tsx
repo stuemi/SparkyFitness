@@ -56,6 +56,7 @@ import {
   FAILURES_ALLOWED_MAX,
   REP_RANGE_MIN_MAX,
   REP_STEP_MAX,
+  boundedDoubleProgressionTop,
   boundedRepRangeMin,
   doubleProgressionBottom,
   gymMachineTitle,
@@ -418,11 +419,19 @@ export const SortableExerciseItem = ({
     onExerciseFieldChange?.(exerciseIndex, 'rep_range_min', bounded);
     return bounded;
   };
+  // The top needs room for a range (2 or more); a bottom set above the new
+  // top goes with it.
   const handleRepRangeTopBlur = () => {
-    if (!isDoubleProgression || !repRangeMin.trim()) return;
-    setRepRangeMin(
-      optionalText(commitRepRangeMin(repRangeMin, parsedRepGoal()))
-    );
+    if (!isDoubleProgression) return;
+    const typed = parsedRepGoal();
+    const top = boundedDoubleProgressionTop(typed);
+    if (top !== typed) {
+      setRepGoal(optionalText(top));
+      onExerciseFieldChange?.(exerciseIndex, 'rep_goal', top);
+    }
+    if (repRangeMin.trim()) {
+      setRepRangeMin(optionalText(commitRepRangeMin(repRangeMin, top)));
+    }
   };
 
   const handleRepGoalChange = (text: string) => {

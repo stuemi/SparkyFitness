@@ -9,6 +9,7 @@ import {
   AMRAP_BONUS_REPS_MAX,
   DELOAD_PERCENT_MAX,
   DELOAD_PERCENT_MIN,
+  DOUBLE_PROGRESSION_TOP_MIN,
   doubleProgressionTop,
   FAILURES_ALLOWED_MAX,
   REP_RANGE_MIN_MAX,
@@ -241,7 +242,7 @@ export const workoutPresetExerciseRequestSchema = z
     if (
       val.progression_mode === 'double_progression' &&
       val.rep_goal != null &&
-      val.rep_goal < 2
+      val.rep_goal < DOUBLE_PROGRESSION_TOP_MIN
     ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

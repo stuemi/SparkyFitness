@@ -474,6 +474,12 @@ describe('SortableExerciseItem replace/duplicate exercise actions', () => {
         6
       );
       expect(bottom).toHaveValue(6);
+      // A top with no room for a range is held at 2, the bottom under it.
+      fireEvent.change(top, { target: { value: '1' } });
+      fireEvent.blur(top);
+      expect(onExerciseFieldChange).toHaveBeenCalledWith(0, 'rep_goal', 2);
+      expect(top).toHaveValue(2);
+      expect(bottom).toHaveValue(1);
 
       const step = screen.getByLabelText('Rep step / session');
       fireEvent.change(step, { target: { value: '2' } });

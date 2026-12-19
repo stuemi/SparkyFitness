@@ -1115,6 +1115,14 @@ describe('ActiveWorkoutExerciseCard', () => {
         repRangeMin: 6,
       });
       expect(getByLabelText('Bottom of the range').props.value).toBe('6');
+      // A top with no room for a range is held at 2, the bottom under it.
+      fireEvent.changeText(getByLabelText('Top of the range'), '1');
+      fireEvent(getByLabelText('Top of the range'), 'blur');
+      expect(onUpdateProgression).toHaveBeenCalledWith('ex-uuid-1', {
+        repGoal: 2,
+      });
+      expect(getByLabelText('Top of the range').props.value).toBe('2');
+      expect(getByLabelText('Bottom of the range').props.value).toBe('1');
       fireEvent.changeText(getByLabelText('Rep step / session'), '2');
       expect(onUpdateProgression).toHaveBeenLastCalledWith('ex-uuid-1', {
         repStep: 2,

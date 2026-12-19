@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   NO_ADAPTIVE_ADJUSTMENT,
+  boundedDoubleProgressionTop,
   adaptiveAdjustmentForMode,
   boundedRepRangeMin,
   distributeProgressionReps,
@@ -423,6 +424,13 @@ describe('double progression range helpers', () => {
     expect(boundedRepRangeMin(null, 12)).toBeNull();
     // A top of 1 leaves no room: the default bottom applies.
     expect(boundedRepRangeMin(3, 1)).toBeNull();
+  });
+
+  it('holds a typed top at 2 or more', () => {
+    expect(boundedDoubleProgressionTop(1)).toBe(2);
+    expect(boundedDoubleProgressionTop(0)).toBe(2);
+    expect(boundedDoubleProgressionTop(12)).toBe(12);
+    expect(boundedDoubleProgressionTop(null)).toBeNull();
   });
 
   it('shows the bottom the range works with', () => {

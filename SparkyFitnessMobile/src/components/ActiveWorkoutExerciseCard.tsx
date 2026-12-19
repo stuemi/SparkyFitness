@@ -76,6 +76,7 @@ import {
   DELOAD_PERCENT_MIN,
   FAILURES_ALLOWED_MAX,
   REP_STEP_MAX,
+  boundedDoubleProgressionTop,
   boundedRepRangeMin,
   doubleProgressionBottom,
   gymMachineTitle,
@@ -1360,20 +1361,22 @@ function ActiveWorkoutExerciseCard({
                               });
                             }}
                             onBlur={() => {
-                              if (
-                                !isDoubleProgression ||
-                                !editRepRangeMin.trim()
-                              ) {
-                                return;
+                              if (!isDoubleProgression) return;
+                              // The top needs room for a range (2 or more);
+                              // a bottom set above the new top goes with it.
+                              const typed = parsedRepGoal();
+                              const top = boundedDoubleProgressionTop(typed);
+                              if (top !== typed) {
+                                setEditRepGoal(optionalText(top));
+                                handleCommitProgression({ repGoal: top });
                               }
-                              setEditRepRangeMin(
-                                optionalText(
-                                  commitRepRangeMin(
-                                    editRepRangeMin,
-                                    parsedRepGoal()
+                              if (editRepRangeMin.trim()) {
+                                setEditRepRangeMin(
+                                  optionalText(
+                                    commitRepRangeMin(editRepRangeMin, top)
                                   )
-                                )
-                              );
+                                );
+                              }
                             }}
                             keyboardType="number-pad"
                             accessibilityLabel={
