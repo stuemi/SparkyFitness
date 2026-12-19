@@ -24,10 +24,11 @@ export type ProgressionIncrementType = z.infer<
 export const FAILURES_ALLOWED_MAX = 5;
 /**
  * Sessions of history the engine reads to count consecutive failures: the
- * last one plus as many earlier ones as the most failures allowed. The stats
- * endpoint returns this many recent sessions.
+ * last one plus as many earlier ones as the most failures allowed, and one
+ * more, because double progression judges a miss against the session before
+ * it. The stats endpoint returns this many recent sessions.
  */
-export const PROGRESSION_HISTORY_SESSIONS = FAILURES_ALLOWED_MAX + 1;
+export const PROGRESSION_HISTORY_SESSIONS = FAILURES_ALLOWED_MAX + 2;
 /** Deload used when failures are allowed but no percentage was set. */
 export const DEFAULT_DELOAD_PERCENT = 10;
 /**

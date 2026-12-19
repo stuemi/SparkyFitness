@@ -1051,8 +1051,30 @@ describe('ActiveWorkoutExerciseCard', () => {
       expect(getByLabelText('Misses before deload')).toBeTruthy();
       expect(getByText(/^Missed: a set below the bottom/)).toBeTruthy();
       expect(
-        getByText('Reps go up at most to the top of the range.')
+        getByText(
+          'Reps go up at most to the top of the range. RPE and RIR are saved for your reports but do not change these suggestions.'
+        )
       ).toBeTruthy();
+    });
+
+    it('starts from the default range when switching from a total rep goal', () => {
+      const onUpdateProgression = jest.fn();
+      const { getByLabelText, getByText } = renderCard(true, {
+        mode: 'edit',
+        onUpdateProgression,
+        exercise: {
+          ...makeExercise(),
+          progression_mode: 'rep_goal',
+          increment_type: 'weight',
+          rep_goal: 24,
+        },
+      });
+      fireEvent.press(getByLabelText('Toggle progression settings'));
+      fireEvent.press(getByText('Double'));
+      expect(onUpdateProgression).toHaveBeenCalledWith('ex-uuid-1', {
+        repGoal: null,
+      });
+      expect(getByLabelText('Top of the range').props.value).toBe('');
     });
 
     it('commits the rep range and rep step of a double progression', () => {

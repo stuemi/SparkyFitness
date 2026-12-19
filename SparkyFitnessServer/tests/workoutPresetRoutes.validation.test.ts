@@ -323,6 +323,7 @@ describe('workoutPresetRoutes request validation', () => {
     ],
     ['with the bottom above the rep goal', { rep_goal: 8, rep_range_min: 12 }],
     ['with no range to climb', { rep_goal: 8, rep_range_min: 8 }],
+    ['with a rep goal of 1', { rep_goal: 1 }],
     ['with a rep step above the limit', { rep_goal: 12, rep_step: 11 }],
   ])('rejects double progression %s with 400', async (_label, fields) => {
     const base = validCreateBody();

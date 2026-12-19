@@ -10,9 +10,10 @@ import {
   RIR_MIN,
   DEFAULT_AMRAP_BONUS_MULTIPLIER,
   defaultDeloadPercentFor,
-  DEFAULT_DOUBLE_PROGRESSION_REP_RANGE,
+  doubleProgressionBottom,
   DEFAULT_DOUBLE_PROGRESSION_REP_STEP,
   decideAdaptiveAdjustment,
+  adaptiveAdjustmentForMode,
   gymMachineTitle,
   CANONICAL_EQUIPMENT,
   CANONICAL_MUSCLES,
@@ -195,7 +196,7 @@ function formatPresetProgression(ex: WorkoutPresetExerciseRow): string | null {
   if (isSet(ex.rep_goal)) parts.push(`rep_goal ${ex.rep_goal}`);
   if (mode === 'double_progression') {
     parts.push(
-      `rep_range_min ${ex.rep_range_min ?? DEFAULT_DOUBLE_PROGRESSION_REP_RANGE.min}`,
+      `rep_range_min ${doubleProgressionBottom(ex.rep_goal, ex.rep_range_min)}`,
       `rep_step ${ex.rep_step ?? DEFAULT_DOUBLE_PROGRESSION_REP_STEP}`
     );
   }
@@ -1213,7 +1214,12 @@ const ADAPTIVE_REASON_TEXT: Record<AdaptiveReason, string> = {
 
 function formatCoaching(
   result: WorkoutCoachingSignalsResponse,
-  targets: { id: string; name: string; mechanic: string | null }[],
+  targets: {
+    id: string;
+    name: string;
+    mechanic: string | null;
+    progressionMode?: string | null;
+  }[],
   variationsOn: boolean
 ): string {
   const heading = '### Adaptive coaching';
@@ -1223,7 +1229,10 @@ function formatCoaching(
   const signals = new Map(result.signals.map((s) => [s.exercise_id, s]));
   const lines = targets.map((target) => {
     const signal = signals.get(target.id) ?? null;
-    const adjustment = decideAdaptiveAdjustment(signal);
+    const adjustment = adaptiveAdjustmentForMode(
+      decideAdaptiveAdjustment(signal),
+      target.progressionMode
+    );
     const notes: string[] = [];
     if (adjustment.reason) notes.push(ADAPTIVE_REASON_TEXT[adjustment.reason]);
     if (variationsOn && shouldSuggestVariation(signal, target.mechanic)) {
@@ -3209,6 +3218,7 @@ For personal records, stalled lifts and sessions per week, use sparky_get_exerci
                 id: string;
                 name: string;
                 mechanic: string | null;
+                progressionMode?: string | null;
               }[];
               if (args.preset_id || args.preset_name) {
                 let presetId = args.preset_id;
@@ -3228,6 +3238,7 @@ For personal records, stalled lifts and sessions per week, use sparky_get_exerci
                   exercises?: {
                     exercise_id: string;
                     exercise_name?: string | null;
+                    progression_mode?: string | null;
                     exercise?: {
                       name?: string;
                       mechanic?: string | null;
@@ -3241,6 +3252,7 @@ For personal records, stalled lifts and sessions per week, use sparky_get_exerci
                     exercise.exercise?.name ??
                     'Exercise',
                   mechanic: exercise.exercise?.mechanic ?? null,
+                  progressionMode: exercise.progression_mode ?? null,
                 }));
               } else {
                 // The raw row, not getExerciseDetails' projection: the

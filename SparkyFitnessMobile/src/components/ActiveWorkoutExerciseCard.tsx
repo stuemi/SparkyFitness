@@ -564,7 +564,8 @@ function ActiveWorkoutExerciseCard({
   );
   const [editAmrapBonusMultiplier, setEditAmrapBonusMultiplier] =
     useState<string>(() => optionalText(exercise.amrap_bonus_multiplier));
-  // Double progression: empty bottom = the rep goal, empty step = 1.
+  // Double progression: empty range = 8 to 12 (the bottom always under the
+  // top), empty step = 1.
   const [editRepRangeMin, setEditRepRangeMin] = useState<string>(() =>
     optionalText(exercise.rep_range_min)
   );
@@ -1259,6 +1260,16 @@ function ActiveWorkoutExerciseCard({
                               progressionMode: tab.key,
                               incrementType: newIncType,
                             });
+                            // A total rep goal (24 for 3 x 8) is no top of a
+                            // per-set range: start from the default range.
+                            if (
+                              tab.key === 'double_progression' &&
+                              (editMode === 'rep_goal' ||
+                                editMode === 'step_load')
+                            ) {
+                              setEditRepGoal('');
+                              handleCommitProgression({ repGoal: null });
+                            }
                             commitIncrementValue(
                               editIncrementValue,
                               tab.key,
@@ -1453,7 +1464,7 @@ function ActiveWorkoutExerciseCard({
                     <Text className="mt-1 text-[11px] text-text-muted">
                       {t('activeWorkout.progression.repStepHint', {
                         defaultValue:
-                          'Reps go up at most to the top of the range.',
+                          'Reps go up at most to the top of the range. RPE and RIR are saved for your reports but do not change these suggestions.',
                       })}
                     </Text>
                   </View>

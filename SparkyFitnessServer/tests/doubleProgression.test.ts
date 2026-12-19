@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  NO_ADAPTIVE_ADJUSTMENT,
+  adaptiveAdjustmentForMode,
   boundedRepRangeMin,
   distributeProgressionReps,
   doubleProgressionBottom,
@@ -307,6 +309,54 @@ describe('double progression in the live set targets', () => {
     expect(targets.values.slice(1).map((v) => v.reps)).toEqual([8, 8, 8]);
   });
 
+  it('does not add weight for sets logged as easy (RPE) at the bottom', () => {
+    const easy: ExerciseCoachingSignal = {
+      exercise_id: 'lib-1',
+      last_performed_date: '2026-12-15',
+      days_since_last_performed: 3,
+      last_difficulty: null,
+      last_pain: null,
+      too_easy_streak: 0,
+      too_hard_streak: 0,
+      pain_streak: 0,
+      avg_rpe: 6,
+      avg_rir: null,
+      sessions_in_variation_window: 1,
+    };
+    const targets = resolveLiveSetTargets(
+      exercise,
+      previous(40, [8, 8, 8]),
+      { ...sources, coachingSignals: { 'lib-1': easy } },
+      []
+    );
+    expect(targets.progressionIncrementKg).toBeNull();
+    expect(targets.values.slice(1).map((v) => v.reps)).toEqual([9, 9, 9]);
+  });
+
+  it('still adds the weight at the top for sets taken to failure (RIR 0)', () => {
+    const atLimit: ExerciseCoachingSignal = {
+      exercise_id: 'lib-1',
+      last_performed_date: '2026-12-15',
+      days_since_last_performed: 3,
+      last_difficulty: null,
+      last_pain: null,
+      too_easy_streak: 0,
+      too_hard_streak: 0,
+      pain_streak: 0,
+      avg_rpe: null,
+      avg_rir: 0,
+      sessions_in_variation_window: 1,
+    };
+    const targets = resolveLiveSetTargets(
+      exercise,
+      previous(40, [12, 12, 12]),
+      { ...sources, coachingSignals: { 'lib-1': atLimit } },
+      []
+    );
+    expect(targets.progressionIncrementKg).toBe(2.5);
+    expect(targets.values.slice(1).map((v) => v.reps)).toEqual([8, 8, 8]);
+  });
+
   it('works with the range left empty (8 to 12)', () => {
     const targets = resolveLiveSetTargets(
       exercise,
@@ -379,5 +429,44 @@ describe('double progression range helpers', () => {
     expect(doubleProgressionBottom(null, null)).toBe(8);
     expect(doubleProgressionBottom(7, null)).toBe(6);
     expect(doubleProgressionBottom(12, 10)).toBe(10);
+  });
+});
+
+describe('double progression edge cases from real use', () => {
+  it('keeps the sets at the top when there is no load to add (bodyweight)', () => {
+    const result = evaluateProgression(config, lastSession(0, [12, 12, 12]));
+    expect(result.status).toBe('MAINTAIN_TARGET');
+    expect(result.goalAchieved).toBe(true);
+    expect(result.repTargets).toEqual([12, 12, 12]);
+  });
+
+  it('deloads with the most misses allowed (5)', () => {
+    // 24 reps at 42.5 kg six times in a row after 25 the session before.
+    const misses = Array.from({ length: 5 }, () => session(42.5, [8, 8, 8]));
+    const result = evaluateProgression(
+      { ...config, failuresAllowed: 5 },
+      lastSession(42.5, [8, 8, 8], [...misses, session(42.5, [9, 8, 8])])
+    );
+    expect(result.status).toBe('DELOAD');
+    expect(result.consecutiveFailures).toBe(6);
+  });
+});
+
+describe('adaptive coaching in double progression', () => {
+  it('leaves out the logged-effort rules, keeps feedback and pain', () => {
+    const lowEffort = {
+      ...NO_ADAPTIVE_ADJUSTMENT,
+      kind: 'increase' as const,
+      addIncrement: true,
+      reason: 'low_effort' as const,
+    };
+    const tooEasy = { ...lowEffort, reason: 'too_easy_repeated' as const };
+    expect(adaptiveAdjustmentForMode(lowEffort, 'double_progression')).toEqual(
+      NO_ADAPTIVE_ADJUSTMENT
+    );
+    expect(adaptiveAdjustmentForMode(lowEffort, 'fixed')).toBe(lowEffort);
+    expect(adaptiveAdjustmentForMode(tooEasy, 'double_progression')).toBe(
+      tooEasy
+    );
   });
 });

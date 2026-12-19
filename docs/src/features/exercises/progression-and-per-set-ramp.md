@@ -104,7 +104,7 @@ Double progression works through a rep range, for example 8 to 12 reps, before i
 
 In the mobile app, edit a preset, tap **Progression** on an exercise and choose **Double**; the same fields appear there.
 
-A session counts as a **miss** when a set falls below the bottom of the range, or when it has no more reps in total than the last session at the same weight. Misses use the deload settings below, with 5% when **Deload %** is left empty (about one weight step back); after a deload the reps keep climbing from where they were, since with less weight you manage at least as many. When adaptive coaching adds weight on its own, the sets start at the bottom too.
+A session counts as a **miss** when a set falls below the bottom of the range, or when it has no more reps in total than the last session at the same weight. Misses use the deload settings below, with 5% when **Deload %** is left empty (about one weight step back); after a deload the reps keep climbing from where they were, since with less weight you manage at least as many. When adaptive coaching adds weight on its own after your feedback, the sets start at the bottom too. RPE and RIR you log are saved for your reports, but they don't change double progression suggestions: the reps you reach already show how hard the sets were. On an exercise without added weight (bodyweight or assisted), the sets stay at the top once they reach it; add weight to keep progressing.
 
 ### Missed sessions and deloads
 

@@ -240,6 +240,18 @@ export const workoutPresetExerciseRequestSchema = z
     // under its top (the rep goal, or the default top when it is left empty).
     if (
       val.progression_mode === 'double_progression' &&
+      val.rep_goal != null &&
+      val.rep_goal < 2
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          'A double progression rep goal needs room for a range (2 or more)',
+        path: ['rep_goal'],
+      });
+    }
+    if (
+      val.progression_mode === 'double_progression' &&
       val.rep_range_min != null &&
       val.rep_range_min >= doubleProgressionTop(val.rep_goal)
     ) {

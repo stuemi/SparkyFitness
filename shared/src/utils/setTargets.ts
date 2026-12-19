@@ -15,6 +15,7 @@ import type { WorkoutFormat } from '../schemas/api/WorkoutPresets.api.zod.ts';
 import type { ProgressionEvaluationResult } from '../types/progression.ts';
 import {
   NO_ADAPTIVE_ADJUSTMENT,
+  adaptiveAdjustmentForMode,
   adaptiveWeightStepKg,
   applyAdaptiveLoadFactorKg,
   decideAdaptiveAdjustment,
@@ -671,7 +672,7 @@ export function liveAdaptiveAdjustment(
   exercise: Pick<SetTargetExercise, 'id' | 'exercise_id'>,
   sources: Pick<
     LiveAssumeSources,
-    'coachingSignals' | 'declinedAdaptive' | 'workoutFormat'
+    'coachingSignals' | 'declinedAdaptive' | 'workoutFormat' | 'exerciseConfigs'
   >
 ): AdaptiveAdjustment {
   if ((sources.workoutFormat ?? 'standard') !== 'standard') {
@@ -681,8 +682,9 @@ export function liveAdaptiveAdjustment(
     return NO_ADAPTIVE_ADJUSTMENT;
   }
   if (exercise.exercise_id == null) return NO_ADAPTIVE_ADJUSTMENT;
-  return decideAdaptiveAdjustment(
-    sources.coachingSignals?.[exercise.exercise_id]
+  return adaptiveAdjustmentForMode(
+    decideAdaptiveAdjustment(sources.coachingSignals?.[exercise.exercise_id]),
+    sources.exerciseConfigs?.[String(exercise.id)]?.progression_mode
   );
 }
 

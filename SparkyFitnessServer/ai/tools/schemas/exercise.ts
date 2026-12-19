@@ -678,6 +678,18 @@ export const presetExerciseSchema = z
         path: ['rep_range_min'],
       });
     }
+    if (
+      val.progression_mode === 'double_progression' &&
+      typeof val.rep_goal === 'number' &&
+      val.rep_goal < 2
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'A double_progression rep_goal needs room for a range (2 or more)',
+        path: ['rep_goal'],
+      });
+    }
   });
 
 export const presetExerciseArraySchema = z

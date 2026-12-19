@@ -408,6 +408,22 @@ describe('SortableExerciseItem replace/duplicate exercise actions', () => {
       expect(screen.queryByText('Increment Type')).not.toBeInTheDocument();
     });
 
+    it('starts from the default range when switching from a total rep goal', () => {
+      const onExerciseFieldChange = renderPresetItem(
+        {
+          progression_mode: 'rep_goal',
+          increment_type: 'weight',
+          rep_goal: 24,
+        },
+        'kg'
+      );
+      fireEvent.change(screen.getByDisplayValue('Total Rep Goal'), {
+        target: { value: 'double_progression' },
+      });
+      expect(onExerciseFieldChange).toHaveBeenCalledWith(0, 'rep_goal', null);
+      expect(screen.getByLabelText('Top of the range')).toHaveValue(null);
+    });
+
     it('stores the rep range and rep step of a double progression', () => {
       const onExerciseFieldChange = renderPresetItem(
         {
@@ -423,12 +439,14 @@ describe('SortableExerciseItem replace/duplicate exercise actions', () => {
       expect(bottom).toHaveValue(8);
       expect(top).toHaveValue(12);
       expect(
-        screen.getByText('Reps go up at most to the top of the range.')
+        screen.getByText(
+          'Reps go up at most to the top of the range. RPE and RIR are saved for your reports but do not change these suggestions.'
+        )
       ).toBeInTheDocument();
       // Deloads use the same settings, with their own rule for a miss.
       expect(screen.getByText('Misses before deload')).toHaveAttribute(
         'title',
-        'Missed: a set below the bottom, or no more reps than last time at this weight. A deload takes 5% off if left empty, and the reps keep climbing.'
+        'Misses in a row before a deload (0 = after the first miss, empty = just hold the weight). Missed: a set below the bottom, or no more reps than last time at this weight. A deload takes 5% off if left empty, and the reps keep climbing.'
       );
 
       fireEvent.change(bottom, { target: { value: '6' } });

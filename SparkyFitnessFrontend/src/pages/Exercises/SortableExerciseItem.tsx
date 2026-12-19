@@ -300,7 +300,8 @@ export const SortableExerciseItem = ({
   const [amrapBonusMultiplier, setAmrapBonusMultiplier] = useState<string>(() =>
     optionalText(ex.amrap_bonus_multiplier)
   );
-  // Double progression: empty bottom = the rep goal, empty step = 1.
+  // Double progression: empty range = 8 to 12 (the bottom always under the
+  // top), empty step = 1.
   const [repRangeMin, setRepRangeMin] = useState<string>(() =>
     optionalText(ex.rep_range_min)
   );
@@ -390,6 +391,15 @@ export const SortableExerciseItem = ({
       onExerciseFieldChange?.(exerciseIndex, 'increment_type', nextType);
     }
     onExerciseFieldChange?.(exerciseIndex, 'progression_mode', val);
+    // A total rep goal (24 for 3 x 8) is no top of a per-set range: start
+    // from the default range instead.
+    if (
+      val === 'double_progression' &&
+      (progressionMode === 'rep_goal' || progressionMode === 'step_load')
+    ) {
+      setRepGoal('');
+      onExerciseFieldChange?.(exerciseIndex, 'rep_goal', null);
+    }
     commitIncrementValue(incrementValue, nextType, val);
   };
 
@@ -975,7 +985,7 @@ export const SortableExerciseItem = ({
                       isDoubleProgression
                         ? t(
                             'exercises.sortableExerciseItem.deloadHintDouble',
-                            'Missed: a set below the bottom, or no more reps than last time at this weight. A deload takes 5% off if left empty, and the reps keep climbing.'
+                            'Misses in a row before a deload (0 = after the first miss, empty = just hold the weight). Missed: a set below the bottom, or no more reps than last time at this weight. A deload takes 5% off if left empty, and the reps keep climbing.'
                           )
                         : t(
                             'exercises.sortableExerciseItem.deloadHint',
@@ -1193,7 +1203,7 @@ export const SortableExerciseItem = ({
               <p className="text-[10px] text-muted-foreground">
                 {t(
                   'exercises.sortableExerciseItem.repStepHint',
-                  'Reps go up at most to the top of the range.'
+                  'Reps go up at most to the top of the range. RPE and RIR are saved for your reports but do not change these suggestions.'
                 )}
               </p>
             )}
