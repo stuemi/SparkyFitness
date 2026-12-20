@@ -152,6 +152,7 @@ import {
   SafeMachines,
   SafeMachineForm,
   SafeAiSettings,
+  SafeAiServiceForm,
   SafeFoodSettings,
   SafeCustomNutrients,
   SafeCustomNutrientForm,
@@ -1225,7 +1226,13 @@ function AppContent() {
           <Stack.Screen
             name="CardioSession"
             component={SafeCardioSession}
-            options={createStackScreenOptions(t('screens.cardioSession', { defaultValue: 'Cardio Session' }), { headerBackButtonDisplayMode: 'minimal' })}
+            options={createStackScreenOptions(t('screens.cardioSession', { defaultValue: 'Cardio Session' }), {
+              headerBackButtonDisplayMode: 'minimal',
+              // iOS 26 defaults the pop gesture to full-screen swipes, which
+              // takes over a sideways drag across the charts. Edge-only keeps
+              // press-and-drag scrubbing on the charts.
+              fullScreenGestureEnabled: false,
+            })}
           />
           <Stack.Screen
             name="ActivityShare"
@@ -1332,7 +1339,13 @@ function AppContent() {
           <Stack.Screen
             name="SleepDetail"
             component={SafeSleepDetail}
-            options={createStackScreenOptions(t('screens.sleep', { defaultValue: 'Sleep' }), { headerBackTitle: t('navigation.diary', { defaultValue: 'Diary' }) })}
+            options={createStackScreenOptions(t('screens.sleep', { defaultValue: 'Sleep' }), {
+              headerBackTitle: t('navigation.diary', { defaultValue: 'Diary' }),
+              // iOS 26 defaults the pop gesture to full-screen swipes; keep it
+              // edge-only so press-and-hold scrubbing on the overnight charts
+              // doesn't start going back.
+              fullScreenGestureEnabled: false,
+            })}
           />
           <Stack.Screen
             name="Logs"
@@ -1749,6 +1762,11 @@ function AppContent() {
             name="AiSettings"
             component={SafeAiSettings}
             options={createStackScreenOptions(t('screens.aiSettings', { defaultValue: 'AI' }), { headerBackTitle: t('navigation.settings', { defaultValue: 'Settings' }) })}
+          />
+          <Stack.Screen
+            name="AiServiceForm"
+            component={SafeAiServiceForm}
+            options={createStackScreenOptions(t('screens.aiServiceForm', { defaultValue: 'AI service' }), { headerBackTitle: t('screens.aiSettings', { defaultValue: 'AI' }) })}
           />
           <Stack.Screen
             name="SymptomHistory"
