@@ -1,3 +1,4 @@
+import { writebackAccount } from './shared/writebackAccount';
 import { Platform } from 'react-native';
 import * as Application from 'expo-application';
 import Constants from 'expo-constants';
@@ -41,16 +42,16 @@ const sanitizeString = (value: string): string => {
     .replace(/api[_-]?key[=:]\s*[^\s"',)}\]]+/gi, '[REDACTED_API_KEY]');
 };
 
-/** Query key prefixes whose trailing arguments contain user search text. */
-const SEARCH_QUERY_KEY_PREFIXES = [
+/** Query keys containing private search terms or server addresses. */
+const PRIVATE_QUERY_KEY_PREFIXES = [
   'foodSearch',
   'mealSearch',
   'externalFoodSearch',
+  'serverVersion',
 ];
 
 /**
- * Redacts user search terms from query key arrays.
- * Keeps the key prefix(es) for diagnostic value but replaces trailing search arguments.
+ * Keep the query family for diagnostics without exporting private arguments.
  */
 export const sanitizeQueryKey = (
   queryKey: readonly unknown[]
@@ -59,7 +60,7 @@ export const sanitizeQueryKey = (
   const prefix = queryKey[0];
   if (
     typeof prefix === 'string' &&
-    SEARCH_QUERY_KEY_PREFIXES.includes(prefix)
+    PRIVATE_QUERY_KEY_PREFIXES.includes(prefix)
   ) {
     return [prefix, ...queryKey.slice(1).map(() => '[REDACTED]')];
   }
@@ -123,14 +124,26 @@ export const collectDeviceInfo = (): DiagnosticDeviceInfo => ({
   manufacturer: Device.manufacturer ?? null,
 });
 
-export const collectSyncStatus = async (): Promise<DiagnosticSyncStatus> => {
-  const [lastSyncedTime, backgroundSyncEnabled, configuredTimeRange] =
+export const collectSyncStatus = async (
+  account = writebackAccount()
+): Promise<DiagnosticSyncStatus> => {
+  const [owner, lastSyncedTime, backgroundSyncEnabled, configuredTimeRange] =
     await Promise.all([
-      loadLastSyncedTime(),
+      account,
+      account.then((scope) =>
+        scope?.current() ? loadLastSyncedTime(scope.importKey('')) : undefined
+      ),
       loadBackgroundSyncEnabled(),
       loadTimeRange(),
     ]);
-  return { lastSyncedTime, backgroundSyncEnabled, configuredTimeRange };
+  return {
+    lastSyncedTime:
+      owner?.current() && lastSyncedTime !== undefined
+        ? lastSyncedTime
+        : 'unavailable',
+    backgroundSyncEnabled,
+    configuredTimeRange,
+  };
 };
 
 export const collectLogInfo = async (): Promise<DiagnosticLogInfo> => {
@@ -149,15 +162,25 @@ export const collectLogInfo = async (): Promise<DiagnosticLogInfo> => {
   };
 };
 
-export const collectEnabledHealthMetrics = async (): Promise<string[]> => {
+export const collectEnabledHealthMetrics = async (
+  account = writebackAccount()
+): Promise<DiagnosticReport['enabledHealthMetrics']> => {
+  const owner = await account;
+  if (!owner?.current()) return 'unavailable';
   const enabled: string[] = [];
-  for (const metric of HEALTH_METRICS) {
-    const isEnabled = await loadHealthPreference<boolean>(metric.preferenceKey);
-    if (isEnabled === true) {
-      enabled.push(metric.id);
+  try {
+    for (const metric of HEALTH_METRICS) {
+      // Strict reads distinguish missing switches from unreadable settings.
+      const isEnabled = await loadHealthPreference<boolean>(
+        owner.importKey(metric.preferenceKey),
+        'permission'
+      );
+      if (isEnabled === true) enabled.push(metric.id);
     }
+  } catch {
+    return 'unavailable';
   }
-  return enabled;
+  return owner.current() ? enabled : 'unavailable';
 };
 
 export const collectTheme = async (): Promise<string | null> => {
@@ -168,13 +191,18 @@ export const collectTheme = async (): Promise<string | null> => {
 export const buildDiagnosticReport = async (
   hookData: DiagnosticHookData
 ): Promise<DiagnosticReport> => {
-  const [syncStatus, logInfo, enabledHealthMetrics, theme] = await Promise.all([
-    collectSyncStatus(),
-    collectLogInfo(),
-    collectEnabledHealthMetrics(),
-    collectTheme(),
-  ]);
+  const account = writebackAccount();
+  const [owner, syncStatus, logInfo, enabledHealthMetrics, theme] =
+    await Promise.all([
+      account,
+      collectSyncStatus(account),
+      collectLogInfo(),
+      collectEnabledHealthMetrics(account),
+      collectTheme(),
+    ]);
 
+  // A profile can change while unrelated log or theme reads are pending.
+  const current = owner?.current();
   return {
     metadata: {
       generatedAt: new Date().toISOString(),
@@ -182,10 +210,12 @@ export const buildDiagnosticReport = async (
     },
     app: collectAppInfo(),
     device: collectDeviceInfo(),
-    syncStatus,
+    syncStatus: current
+      ? syncStatus
+      : { ...syncStatus, lastSyncedTime: 'unavailable' },
     theme,
     logs: logInfo,
-    enabledHealthMetrics,
+    enabledHealthMetrics: current ? enabledHealthMetrics : 'unavailable',
     serverConnected: hookData.isServerConnected,
     userPreferences: hookData.userPreferences
       ? pickSafePreferences(hookData.userPreferences)

@@ -1,4 +1,10 @@
+import {
+  withClient,
+  withTransaction,
+  type DatabaseClient,
+} from '../db/clientScope.js';
 import type { PoolClient } from 'pg';
+import type { DiaryWriteHooks } from './diaryWriteHooks.js';
 import { getClient } from '../db/poolManager.js';
 import {
   holdImageSnapshotSource,
@@ -9,6 +15,7 @@ import { log } from '../config/logging.js';
 import format from 'pg-format';
 import { copiedVariantId } from '../utils/foodEntrySnapshot.js';
 import { sanitizeCustomNutrients } from '../utils/foodUtils.js';
+import { standaloneCaffeineSql } from '../utils/standaloneCaffeineSql.js';
 import { toImageArray } from '../utils/imageLocalizer.js';
 import { isUniqueViolationOn } from '../utils/uniqueViolation.js';
 import type { FoodEntryInput, FoodEntrySnapshot } from '../types/nutrition.js';
@@ -227,7 +234,8 @@ async function findFoodEntryByClientId(
 
 async function createFoodEntry(
   entryData: FoodEntryInput,
-  createdByUserId: string
+  createdByUserId: string,
+  hooks: DiaryWriteHooks = {}
 ) {
   log(
     'info',
@@ -247,6 +255,7 @@ async function createFoodEntry(
         return replayed;
       }
     }
+    await hooks.beforeInsert?.(client);
     let mealTypeId = entryData.meal_type_id;
     if (!mealTypeId && entryData.meal_type) {
       const typeRes = await client.query(
@@ -500,6 +509,7 @@ async function createFoodEntry(
         entryData.client_id ?? null,
       ]
     );
+    await hooks.afterInsert?.(client, String(result.rows[0].id));
     await client.query('COMMIT');
     return result.rows[0];
   } catch (error) {
@@ -644,24 +654,24 @@ async function updateFoodEntry(
   snapshot: FoodEntrySnapshot | undefined,
   syncParentMeal?: { mealTypeId?: string; entryTime?: string }
 ) {
-  const client = await getClient(userId, actingUserId); // User-specific operation
   const snapshotData = snapshot ?? {};
   const shouldSyncParent =
     Boolean(syncParentMeal) &&
     (syncParentMeal?.mealTypeId !== undefined ||
       syncParentMeal?.entryTime !== undefined);
-  let mealTypeId = entryData.meal_type_id;
-  if (!mealTypeId && entryData.meal_type) {
-    // If we are updating the meal type and only have the name
-    const typeRes = await client.query(
-      'SELECT id FROM meal_types WHERE LOWER(name) = LOWER($1)',
-      [entryData.meal_type]
-    );
-    if (typeRes.rows.length > 0) mealTypeId = typeRes.rows[0].id;
-  }
-  try {
+  const scope = shouldSyncParent ? withTransaction : withClient;
+  const context = { targetUserId: userId, actorUserId: actingUserId };
+  return scope(context, async (client) => {
+    let mealTypeId = entryData.meal_type_id;
+    if (!mealTypeId && entryData.meal_type) {
+      // If we are updating the meal type and only have the name
+      const typeRes = await client.query(
+        'SELECT id FROM meal_types WHERE LOWER(name) = LOWER($1)',
+        [entryData.meal_type]
+      );
+      if (typeRes.rows.length > 0) mealTypeId = typeRes.rows[0].id;
+    }
     if (shouldSyncParent) {
-      await client.query('BEGIN');
       // Lock the parent meal before any component row to match the
       // parent-to-component lock order in foodEntryMealRepository.
       await client.query(
@@ -809,39 +819,32 @@ async function updateFoodEntry(
         parentSyncValues
       );
     }
-    if (shouldSyncParent) {
-      await client.query('COMMIT');
-    }
     return updatedRow;
-  } catch (error) {
-    if (shouldSyncParent) {
-      await client.query('ROLLBACK');
-    }
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }
 async function updateFoodEntryTime(
   entryId: string,
   userId: string,
   entryTime: string | null,
-  client?: PoolClient
+  client: DatabaseClient
 ) {
-  const ownClient = !client;
-  const activeClient = client ?? (await getClient(userId));
-  try {
-    const result = await activeClient.query(
-      'UPDATE food_entries SET entry_time = $1 WHERE id = $2 AND user_id = $3 RETURNING *',
-      [entryTime, entryId, userId]
-    );
-    return result.rows[0] || null;
-  } finally {
-    if (ownClient) activeClient.release();
-  }
+  const result = await client.query(
+    'UPDATE food_entries SET entry_time = $1 WHERE id = $2 AND user_id = $3 RETURNING *',
+    [entryTime, entryId, userId]
+  );
+  return result.rows[0] || null;
 }
 
-async function getFoodEntriesByDate(userId: string, selectedDate: string) {
+/**
+ * The day's diary rows. Standalone synced caffeine is left out, or returned
+ * flagged with `is_standalone_caffeine` for a caller that needs both parts of
+ * the day from one read.
+ */
+async function getFoodEntriesByDate(
+  userId: string,
+  selectedDate: string,
+  { includeStandaloneCaffeine = false } = {}
+) {
   const client = await getClient(userId); // User-specific operation
   try {
     const result = await client.query(
@@ -894,13 +897,19 @@ async function getFoodEntriesByDate(userId: string, selectedDate: string) {
         -- Per-entry override photo, plus the parent food's own images so the
         -- diary can fall back when the entry has no override of its own.
         fe.images,
-        f.images AS food_images
+        f.images AS food_images${
+          includeStandaloneCaffeine
+            ? `,
+        ${standaloneCaffeineSql('fe')} AS is_standalone_caffeine`
+            : ''
+        }
        FROM food_entries fe
        LEFT JOIN meal_types mt ON fe.meal_type_id = mt.id
        LEFT JOIN food_entry_meals fem ON fe.food_entry_meal_id = fem.id
        LEFT JOIN food_variants fv ON fe.variant_id = fv.id
        LEFT JOIN foods f ON fe.food_id = f.id
        WHERE fe.user_id = $1 AND fe.entry_date = $2
+         ${includeStandaloneCaffeine ? '' : `AND NOT ${standaloneCaffeineSql('fe')}`}
        ORDER BY mt.sort_order ASC, fe.entry_time ASC NULLS LAST, fe.created_at`,
       [userId, selectedDate]
     );
@@ -973,6 +982,7 @@ async function getFoodEntriesByDateAndMealType(
        WHERE fe.user_id = $1
           AND fe.entry_date = $2
           AND (LOWER(mt.name) = LOWER($3) OR fe.meal_type_id::text = $3)
+          AND NOT ${standaloneCaffeineSql('fe')}
        ORDER BY fe.created_at ASC, fe.id ASC`,
       [userId, date, mealType]
     );
@@ -1045,6 +1055,7 @@ async function getFoodEntriesByDateRange(
        LEFT JOIN food_entry_meals fem ON fe.food_entry_meal_id = fem.id
        LEFT JOIN foods f ON fe.food_id = f.id
        WHERE fe.user_id = $1 AND fe.entry_date BETWEEN $2 AND $3
+         AND NOT ${standaloneCaffeineSql('fe')}
        ORDER BY fe.entry_date, mt.sort_order ASC`,
       [userId, startDate, endDate]
     );
@@ -1205,6 +1216,7 @@ async function copyFoodEntriesWithReview({
        WHERE fe.user_id = $1
          AND fe.entry_date = $2
          AND ${sourceFilter}
+         AND NOT ${standaloneCaffeineSql('fe')}
        FOR SHARE`,
       sourceParams
     )) as { rows: ReviewedSourceEntry[] };
@@ -1806,16 +1818,18 @@ async function getLatestFoodDiaryPage(
       `${alias}.user_id = $1
          AND ($2::date IS NULL OR ${alias}.entry_date >= $2::date)
          AND ($3::date IS NULL OR ${alias}.entry_date <= $3::date)`;
+    const foodInRange = `${inRange('fe')}
+         AND NOT ${standaloneCaffeineSql('fe')}`;
     const range = [userId, startDate, endDate];
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const count = await client.query(
-      `SELECT (SELECT COUNT(*) FROM food_entries fe WHERE ${inRange('fe')})::int
+      `SELECT (SELECT COUNT(*) FROM food_entries fe WHERE ${foodInRange})::int
             + (SELECT COUNT(*) FROM food_entry_meals fem WHERE ${inRange('fem')})::int AS total`,
       range
     );
     const page = await client.query(
       `SELECT 'food' AS kind, fe.id, fe.entry_date, fe.created_at
-       FROM food_entries fe WHERE ${inRange('fe')}
+       FROM food_entries fe WHERE ${foodInRange}
        UNION ALL
        SELECT 'meal' AS kind, fem.id, fem.entry_date, fem.created_at
        FROM food_entry_meals fem WHERE ${inRange('fem')}

@@ -31,6 +31,7 @@ private class WatchSessionDelegateHandler: NSObject, WCSessionDelegate {
     var onHeartRateBatch: (([String: Any]) -> Void)?
     /// The reading on the wrist now. Live messages only, never queued.
     var onLiveHeartRate: (([String: Any]) -> Void)?
+    var onLiveReps: (([String: Any]) -> Void)?
     /// The wearer ended the workout on the watch.
     var onWorkoutStop: (([String: Any]) -> Void)?
     /// How hard the wearer rated a finished strength workout (1-10).
@@ -55,6 +56,8 @@ private class WatchSessionDelegateHandler: NSObject, WCSessionDelegate {
     var onRunFinished: (([String: Any]) -> Void)?
     /// How hard the wearer rated a finished run (1-10).
     var onRunEffort: (([String: Any]) -> Void)?
+    /// A bowel movement tapped on the watch.
+    var onBowelLog: (([String: Any]) -> Void)?
     /// Which routes the watch holds, and which it turned away.
     var onRouteLibrary: (([String: Any]) -> Void)?
 
@@ -162,6 +165,8 @@ private class WatchSessionDelegateHandler: NSObject, WCSessionDelegate {
             onSetTimerStopped?(payload)
         case "heartRateBatch":
             onHeartRateBatch?(payload)
+        case "liveReps":
+            onLiveReps?(payload)
         case "liveHeartRate":
             onLiveHeartRate?(payload)
         case "workoutStop":
@@ -192,6 +197,8 @@ private class WatchSessionDelegateHandler: NSObject, WCSessionDelegate {
             onRunFinished?(payload)
         case "runEffort":
             onRunEffort?(payload)
+        case "bowelLog":
+            onBowelLog?(payload)
         case "routeLibrary":
             onRouteLibrary?(payload)
         default:
@@ -362,6 +369,7 @@ public class WatchConnectivityModule: Module {
             "onSetTimerStopped",
             "onHeartRateBatch",
             "onLiveHeartRate",
+            "onLiveReps",
             "onWorkoutStop",
             "onWorkoutEffort",
             "onWorkoutDiscard",
@@ -376,6 +384,7 @@ public class WatchConnectivityModule: Module {
             "onRunCue",
             "onRunFinished",
             "onRunEffort",
+            "onBowelLog",
             "onRouteLibrary"
         )
 
@@ -511,6 +520,14 @@ public class WatchConnectivityModule: Module {
                 }
                 self.sendEvent("onHeartRateBatch", event)
             }
+            self.delegateHandler.onLiveReps = { [weak self] payload in
+                guard let reps = (payload["reps"] as? NSNumber)?.intValue else { return }
+                self?.sendEvent("onLiveReps", [
+                    "sessionId": payload["sessionId"] as? String ?? "",
+                    "setId": payload["setId"] as? String ?? "",
+                    "reps": reps,
+                ])
+            }
             self.delegateHandler.onLiveHeartRate = { [weak self] payload in
                 guard let bpm = (payload["bpm"] as? NSNumber)?.doubleValue,
                       let at = (payload["at"] as? NSNumber)?.doubleValue
@@ -634,6 +651,13 @@ public class WatchConnectivityModule: Module {
                 self?.sendEvent("onRunEffort", [
                     "clientId": payload["clientId"] as? String ?? "",
                     "rating": payload["rating"] as? Int ?? 0,
+                ])
+            }
+            self.delegateHandler.onBowelLog = { [weak self] payload in
+                self?.sendEvent("onBowelLog", [
+                    "clientId": payload["clientId"] as? String ?? "",
+                    "bristolType": payload["bristolType"] as? Int ?? 0,
+                    "at": (payload["at"] as? NSNumber)?.doubleValue ?? 0,
                 ])
             }
             self.delegateHandler.onRouteLibrary = { [weak self] payload in

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import i18n from 'i18next';
 import type {
   CreateGymMachineBody,
+  GymMachineKind,
   UpdateGymMachineBody,
 } from '@workspace/shared';
 import {
@@ -15,6 +16,12 @@ import {
 } from '@/api/GymMachines/gymMachineService';
 import { gymMachineKeys } from '@/api/keys/gymMachines';
 import { presetKeys } from '@/api/keys/exercises';
+import { useInvalidateExerciseEquipmentLinks } from '@/hooks/ExerciseEquipmentLinks/useExerciseEquipmentLinks';
+
+const failedToSave = (kind: GymMachineKind) =>
+  kind === 'fixed_weight'
+    ? i18n.t('fixedWeights.failedToSave', 'Failed to save the fixed weights.')
+    : i18n.t('machines.failedToSave', 'Failed to save machine.');
 
 export const useGymMachines = (options?: { enabled?: boolean }) =>
   useQuery({
@@ -38,7 +45,10 @@ export const useCancelGymMachineListReads = () => {
   );
 };
 
-export const useCreateGymMachineMutation = () => {
+/** Only the messages differ: fixed weights are rows of the same list. */
+export const useCreateGymMachineMutation = (
+  kind: GymMachineKind = 'machine'
+) => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (data: CreateGymMachineBody) => createGymMachine(data),
@@ -46,14 +56,20 @@ export const useCreateGymMachineMutation = () => {
       queryClient.invalidateQueries({ queryKey: gymMachineKeys.all });
     },
     meta: {
-      successMessage: i18n.t('machines.added', 'Machine added.'),
-      errorMessage: i18n.t('machines.failedToSave', 'Failed to save machine.'),
+      successMessage:
+        kind === 'fixed_weight'
+          ? i18n.t('fixedWeights.added', 'Fixed weights added.')
+          : i18n.t('machines.added', 'Machine added.'),
+      errorMessage: failedToSave(kind),
     },
   });
 };
 
-export const useUpdateGymMachineMutation = () => {
+export const useUpdateGymMachineMutation = (
+  kind: GymMachineKind = 'machine'
+) => {
   const queryClient = useQueryClient();
+  const invalidateLinks = useInvalidateExerciseEquipmentLinks();
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: UpdateGymMachineBody }) =>
       updateGymMachine(id, data),
@@ -61,29 +77,44 @@ export const useUpdateGymMachineMutation = () => {
       queryClient.invalidateQueries({ queryKey: gymMachineKeys.all });
       // Presets carry the machine's name and settings.
       queryClient.invalidateQueries({ queryKey: presetKeys.all });
+      // Switching plate loading changes whether linked exercises count it.
+      invalidateLinks();
     },
     meta: {
-      successMessage: i18n.t('machines.updated', 'Machine updated.'),
-      errorMessage: i18n.t('machines.failedToSave', 'Failed to save machine.'),
+      successMessage:
+        kind === 'fixed_weight'
+          ? i18n.t('fixedWeights.updated', 'Fixed weights updated.')
+          : i18n.t('machines.updated', 'Machine updated.'),
+      errorMessage: failedToSave(kind),
     },
   });
 };
 
-export const useDeleteGymMachineMutation = () => {
+export const useDeleteGymMachineMutation = (
+  kind: GymMachineKind = 'machine'
+) => {
   const queryClient = useQueryClient();
+  const invalidateLinks = useInvalidateExerciseEquipmentLinks();
   return useMutation({
     mutationFn: (id: string) => deleteGymMachine(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: gymMachineKeys.all });
-      // Linked preset exercises lose the link.
+      // Linked preset exercises and exercise links lose the machine.
       queryClient.invalidateQueries({ queryKey: presetKeys.all });
+      invalidateLinks();
     },
     meta: {
-      successMessage: i18n.t('machines.deleted', 'Machine deleted.'),
-      errorMessage: i18n.t(
-        'machines.failedToDelete',
-        'Failed to delete machine.'
-      ),
+      successMessage:
+        kind === 'fixed_weight'
+          ? i18n.t('fixedWeights.deleted', 'Fixed weights deleted.')
+          : i18n.t('machines.deleted', 'Machine deleted.'),
+      errorMessage:
+        kind === 'fixed_weight'
+          ? i18n.t(
+              'fixedWeights.failedToDelete',
+              'Failed to delete the fixed weights.'
+            )
+          : i18n.t('machines.failedToDelete', 'Failed to delete machine.'),
     },
   });
 };

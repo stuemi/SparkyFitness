@@ -567,6 +567,8 @@ export interface WatchSetTargetPayload {
   /** Always kg, like every other weight this app moves to the watch. */
   targetWeightKg?: number;
   targetReps?: number;
+  /** True when the reps were typed or planned, not filled in from history. */
+  repsTyped?: boolean;
   /** Hold length in seconds. Absent leaves the watch on the plan's value. */
   targetDurationSec?: number;
   /** Last session's time, in seconds. Absent when there is none. */
@@ -614,6 +616,8 @@ export interface WatchPlannedExercisePayload {
    * only then. Absent from an older phone build.
    */
   perSide?: boolean;
+  /** The watch may offer a rep count; sent only while rep counting is on. */
+  countReps?: boolean;
   sets: WatchPlannedSetPayload[];
 }
 
@@ -647,6 +651,16 @@ export interface WatchWorkoutStartPayload {
    */
   workoutFormat?: string | null;
   timeCapSeconds?: number | null;
+  /**
+   * The workout is timed part by part: each set is one part, the watch shows
+   * the current part's time and takes no rest between parts.
+   */
+  splitClock?: boolean;
+  /**
+   * When the race clock started, ISO 8601: after the countdown, so later than
+   * startedAt. The watch counts the split total and the first part from it.
+   */
+  splitStartedAt?: string;
   /** When the phone started the live session, ISO 8601. */
   startedAt?: string | null;
   /**
@@ -1158,6 +1172,17 @@ export interface WatchRunCuePayload {
 }
 
 /** How hard the wearer rated a finished watch run, 1 to 10. Matches a run by `clientId`. */
+/** A movement tapped on the watch's Bowel page. */
+export interface WatchBowelLogPayload {
+  /** The watch's replay key, a UUID. */
+  clientId: string;
+  bristolType: number;
+  /** Epoch ms of the tap, so a late delivery keeps when it happened. */
+  at: number;
+  /** Wear OS names the server it was tapped for; the Apple Watch does not. */
+  ownerId?: string;
+}
+
 export interface WatchRunEffortPayload {
   clientId: string;
   rating: number;
@@ -1367,6 +1392,11 @@ export type WatchConnectivityEvents = {
   onSetTimerStopped: (payload: WatchSetTimerStoppedPayload) => void;
   onHeartRateBatch: (payload: WatchHeartRateBatchPayload) => void;
   onLiveHeartRate: (payload: WatchLiveHeartRatePayload) => void;
+  onLiveReps: (payload: {
+    sessionId: string;
+    setId: string;
+    reps: number;
+  }) => void;
   onWorkoutStop: (payload: WatchWorkoutStopPayload) => void;
   onWorkoutEffort: (payload: WatchWorkoutEffortPayload) => void;
   onWorkoutDiscard: (payload: WatchWorkoutDiscardPayload) => void;
@@ -1381,6 +1411,7 @@ export type WatchConnectivityEvents = {
   onRunCue: (payload: WatchRunCuePayload) => void;
   onRunFinished: (payload: WatchRunFinishedPayload) => void;
   onRunEffort: (payload: WatchRunEffortPayload) => void;
+  onBowelLog: (payload: WatchBowelLogPayload) => void;
   onRouteLibrary: (payload: WatchRouteLibraryPayload) => void;
 };
 
@@ -1506,6 +1537,11 @@ declare class WatchConnectivityModuleType extends NativeModule<WatchConnectivity
      * celebrates one it logged itself, once.
      */
     prSetIds?: string[];
+    /**
+     * Split clock only: when the part still to do began, epoch ms. The watch
+     * counts that part from it instead of from when this update arrived.
+     */
+    partStartedAt?: number;
     /**
      * The phone's rest timer. The watch's rest follows it (+15s, pause,
      * Skip), except from an update that does not yet list a set logged on

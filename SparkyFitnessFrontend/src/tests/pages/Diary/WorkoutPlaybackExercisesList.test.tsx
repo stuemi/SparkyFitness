@@ -18,6 +18,13 @@ jest.mock('@/pages/Diary/AdaptiveSuggestionNotice', () => ({
   __esModule: true,
   default: () => null,
 }));
+jest.mock('@/hooks/PlateInventory/usePlateInventory', () => ({
+  usePlateInventory: () => ({ data: null }),
+  usePlateMachines: () => undefined,
+}));
+jest.mock('@/hooks/ExerciseEquipmentLinks/useExerciseEquipmentLinks', () => ({
+  useExerciseEquipmentLinks: () => ({ data: undefined }),
+}));
 jest.mock('@/components/PlateCalculator/PlateCalculatorDialog', () => ({
   PlateCalculatorDialog: () => null,
 }));
@@ -56,6 +63,7 @@ const renderList = (item: WorkoutPlaybackExerciseDraft) =>
       onRemoveSet={jest.fn()}
       onAddSet={jest.fn()}
       weightUnit="kg"
+      distanceUnit="km"
     />
   );
 
@@ -85,5 +93,27 @@ describe('WorkoutPlaybackExercisesList machine photo (#3990)', () => {
     renderList(exerciseWith(null));
     expect(screen.getByTestId('playback-exercise-machine')).toBeTruthy();
     expect(screen.queryByTestId('playback-exercise-machine-photo')).toBeNull();
+  });
+});
+
+describe('WorkoutPlaybackExercisesList own equipment text', () => {
+  const withText = (overrides: Record<string, unknown>) =>
+    ({
+      ...exerciseWith(null),
+      equipment_brand: 'Red band',
+      ...overrides,
+    }) as unknown as WorkoutPlaybackExerciseDraft;
+
+  it('shows the text when no machine is linked', () => {
+    renderList(withText({ machine: null }));
+    expect(screen.getByTestId('playback-exercise-equipment').textContent).toBe(
+      'Red band'
+    );
+  });
+
+  it('shows only the machine when a preset holds both', () => {
+    renderList(withText({}));
+    expect(screen.getByTestId('playback-exercise-machine')).toBeTruthy();
+    expect(screen.queryByTestId('playback-exercise-equipment')).toBeNull();
   });
 });

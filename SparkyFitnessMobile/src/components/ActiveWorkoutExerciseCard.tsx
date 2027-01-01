@@ -19,6 +19,7 @@ import Animated, {
 import { useCSSVariable } from 'uniwind';
 import Icon from './Icon';
 import ExerciseMachineLine from './ExerciseMachineLine';
+import PresetEquipmentPicker from './PresetEquipmentPicker';
 import { useMachineSettingsEditor } from '../hooks/useMachineSettingsEditor';
 import SafeImage from './SafeImage';
 import ImageLightbox from './ImageLightbox';
@@ -34,16 +35,13 @@ import type { SetInputField } from './SetRowChrome';
 import ActiveWorkoutSetDetail from './ActiveWorkoutSetDetail';
 import BodyweightBanner from './BodyweightBanner';
 import CardioEffortForm from './CardioEffortForm';
+import CardioSetTargets, { type CardioTargetPatch } from './CardioSetTargets';
 import ExerciseHeartRateChip from './ExerciseHeartRateChip';
 import WorkoutNotesField from './WorkoutNotesField';
 import { measureAnchoredMenuTrigger, type AnchorRect } from './AnchoredMenu';
 import { useExerciseStats } from '../hooks/useExerciseStats';
 import type { GetImageSource } from '../hooks/useExerciseImageSource';
-import {
-  distanceFromKm,
-  storedWeightInUnit,
-  weightToKg,
-} from '../utils/unitConversions';
+import { storedWeightInUnit, weightToKg } from '../utils/unitConversions';
 import { formatLocalizedNumber } from '../localization';
 import { parseDecimalInput } from '../utils/numericInput';
 import {
@@ -59,6 +57,7 @@ import {
   isMetricClampedToRpe,
   isWeightDistanceModality,
   isWeightDurationModality,
+  setDistanceFromKm,
   setDistanceUnitLabel,
   plateTargetKg,
   rendersCardioEffortForm,
@@ -79,10 +78,10 @@ import {
   boundedDoubleProgressionTop,
   boundedRepRangeMin,
   doubleProgressionBottom,
-  gymMachineTitle,
   isBodyweightModality,
-  usesBarbell,
   type GymMachineResponse,
+  type PresetEquipment,
+  ownDistanceUnit,
 } from '@workspace/shared';
 import { useBodyWeightKg } from '../hooks/useBodyWeightKg';
 import {
@@ -112,6 +111,7 @@ import type { ActiveWorkoutMetricColumn } from '../stores/appPreferencesStore';
 import { energyUnitLabel, roundedEnergy } from '../utils/energyUnit';
 import { useEnergyUnit } from '../hooks/useEnergyUnit';
 import { useEnergyInputText } from '../hooks/useEnergyInputText';
+import { useUsesPlates } from '../hooks/usePlateInventory';
 
 interface ActiveWorkoutExerciseCardProps {
   exercise: WorkoutCardExercise;
@@ -141,6 +141,8 @@ interface ActiveWorkoutExerciseCardProps {
    * so no rows are hidden.
    */
   cardioFormEnabled?: boolean;
+  /** Preset form only: shows target pace and RPE fields on cardio sets. */
+  onCommitCardioTargets?: (setId: string, patch: CardioTargetPatch) => void;
   getImageSource: GetImageSource;
   /**
    * 'view' renders the read-only variant (workout detail): no logging,
@@ -184,6 +186,8 @@ interface ActiveWorkoutExerciseCardProps {
   prSetIds?: PrSetMap;
   /** Hide the rest chip entirely (e.g. imported workouts without rest data). */
   showRestChip?: boolean;
+  /** View only: seconds actually rested after this exercise's sets. */
+  measuredRests?: readonly number[];
   /**
    * Edit only: enables the inline calories field in the chip row. The text
    * comes from `exercise.editCaloriesText`; view mode instead shows
@@ -273,7 +277,7 @@ interface ActiveWorkoutExerciseCardProps {
   ) => void;
   /**
    * Preset edit only: the person's gym machines (#3990). With
-   * onUpdateProgression, renders a machine picker.
+   * onUpdateProgression, they are listed in the equipment picker.
    */
   machines?: readonly GymMachineResponse[];
   /**
@@ -368,10 +372,11 @@ function ActiveWorkoutExerciseCard({
   metricColumn,
   weightUnit,
   entryDate,
-  distanceUnit = 'km',
+  distanceUnit: workoutDistanceUnit = 'km',
   onSwitchUnit,
   unitSwitched,
   cardioFormEnabled = true,
+  onCommitCardioTargets,
   getImageSource,
   mode = 'live',
   excludePresetEntryId,
@@ -379,6 +384,7 @@ function ActiveWorkoutExerciseCard({
   historyScopeSettled = true,
   prSetIds,
   showRestChip = true,
+  measuredRests,
   onChangeCalories,
   onPressThumb,
   onToggleExpanded,
@@ -459,6 +465,9 @@ function ActiveWorkoutExerciseCard({
     isBodyweightModality(modality)
   );
   const durationLike = isDurationModality(modality);
+  // The exercise's own distance unit (#4307) wins over the workout's switch.
+  const ownUnit = ownDistanceUnit(exercise.exercise_snapshot);
+  const distanceUnit = ownUnit ?? workoutDistanceUnit;
   const cardioForm =
     cardioFormEnabled &&
     rendersCardioEffortForm(exercise.exercise_snapshot, exercise.sets.length);
@@ -550,9 +559,6 @@ function ActiveWorkoutExerciseCard({
   const [editIncrementType, setEditIncrementType] = useState<'weight' | 'reps'>(
     exercise.increment_type ?? 'weight'
   );
-  const [editEquipmentBrand, setEditEquipmentBrand] = useState<string>(
-    exercise.equipment_brand ?? ''
-  );
   // Failure handling and AMRAP bonus (#3834): empty = off / default.
   const [editFailuresAllowed, setEditFailuresAllowed] = useState<string>(() =>
     optionalText(exercise.failures_allowed)
@@ -587,10 +593,10 @@ function ActiveWorkoutExerciseCard({
   const machineSettingsEditor = useMachineSettingsEditor();
   const equipmentBrand =
     exercise.equipment_brand ?? liveConfig?.equipment_brand ?? null;
+  // Also while the list is still loading, so the linked one shows by name.
   const linkedMachineMissing =
-    machines != null &&
     exercise.machine_id != null &&
-    !machines.some((m) => m.id === exercise.machine_id);
+    !machines?.some((m) => m.id === exercise.machine_id);
   // Only a fresh list proves a deletion: clear that link so the save isn't
   // rejected. Until then a cached list may just not know the machine yet.
   const linkedMachineDeleted = machinesConfirmed && linkedMachineMissing;
@@ -613,6 +619,29 @@ function ActiveWorkoutExerciseCard({
     },
     [exercise.id, onUpdateProgression]
   );
+  const handleEquipmentChange = (choice: PresetEquipment) => {
+    const picked = machineOptions.find((m) => m.id === choice.machineId);
+    handleCommitProgression({
+      equipmentBrand: choice.text,
+      machineId: choice.machineId,
+      // What the calculator, warm-ups and suggestions read, at once and as
+      // after a reload.
+      machine: picked
+        ? {
+            id: picked.id,
+            kind: picked.kind,
+            name: picked.name,
+            label: picked.label,
+            brand: picked.brand,
+            notes: picked.notes,
+            plate_loaded: picked.plate_loaded,
+            base_weight_kg: picked.base_weight_kg,
+            weight_horns: picked.weight_horns,
+            weight_stack: picked.weight_stack,
+          }
+        : null,
+    });
+  };
   // A typed increment means kg-in-your-unit for weight and a count for reps;
   // re-stored whenever the mode changes what it means.
   const commitIncrementValue = useCallback(
@@ -712,8 +741,12 @@ function ActiveWorkoutExerciseCard({
   // The set the plates graphic shows: the active one, else the first working
   // set, using the weight it would log (typed or assumed).
   const plateEquipment = exercise.exercise_snapshot?.equipment ?? null;
-  const showPlates =
-    mode !== 'view' && !cardioForm && usesBarbell(plateEquipment);
+  const platesUsed = useUsesPlates(
+    plateEquipment,
+    machine,
+    exercise.exercise_id
+  );
+  const showPlates = mode !== 'view' && !cardioForm && platesUsed;
   const plateTargetKgValue = useMemo(
     () =>
       showPlates
@@ -884,16 +917,14 @@ function ActiveWorkoutExerciseCard({
     if (cardioForm) {
       const firstCardioSet = exercise.sets[0];
       if (firstCardioSet?.duration != null) {
-        cardioParts.push(
-          `${formatLocalizedNumber(firstCardioSet.duration / 60, { maximumFractionDigits: 1 })} min`
-        );
+        cardioParts.push(formatDurationSeconds(firstCardioSet.duration));
       }
       if (firstCardioSet?.distance != null) {
         const dist = formatLocalizedNumber(
-          distanceFromKm(firstCardioSet.distance, distanceUnit),
+          setDistanceFromKm(firstCardioSet.distance, distanceUnit),
           { maximumFractionDigits: 2 }
         );
-        cardioParts.push(`${dist} ${distanceUnit === 'miles' ? 'mi' : 'km'}`);
+        cardioParts.push(`${dist} ${setDistanceUnitLabel(distanceUnit)}`);
       }
     }
     const totalDurationSec = durationLike
@@ -1074,74 +1105,19 @@ function ActiveWorkoutExerciseCard({
         {/* Apple-Style Modern Progression Configuration (Preset Edit Mode) */}
         {isEdit && onUpdateProgression != null && (
           <View className="mt-2 mb-1 px-1">
-            {machines != null && (
-              <View className="mb-2" testID="exercise-machine-picker">
-                <Text className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
-                  {t('machines.machine', { defaultValue: 'Machine' })}
-                </Text>
-                <View className="flex-row flex-wrap gap-1.5">
-                  {[
-                    {
-                      id: null,
-                      title: t('machines.noMachine', {
-                        defaultValue: 'No machine',
-                      }),
-                    },
-                    ...machineOptions.map((option) => ({
-                      id: option.id,
-                      title: gymMachineTitle(option),
-                    })),
-                  ].map((option) => {
-                    const selected =
-                      (exercise.machine_id ?? null) === option.id;
-                    return (
-                      <Pressable
-                        key={option.id ?? 'none'}
-                        onPress={() => {
-                          const picked =
-                            option.id == null
-                              ? null
-                              : (machineOptions.find(
-                                  (m) => m.id === option.id
-                                ) ?? null);
-                          handleCommitProgression({
-                            machineId: option.id,
-                            machine: picked
-                              ? {
-                                  id: picked.id,
-                                  name: picked.name,
-                                  label: picked.label,
-                                  brand: picked.brand,
-                                  notes: picked.notes,
-                                }
-                              : null,
-                          });
-                        }}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        accessibilityLabel={option.title}
-                        className={`px-2.5 py-1.5 rounded-lg border ${
-                          selected
-                            ? 'bg-accent-primary/15 border-accent-primary'
-                            : 'bg-raised border-border-subtle'
-                        }`}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          className={`text-xs ${
-                            selected
-                              ? 'font-semibold text-text-primary'
-                              : 'text-text-secondary'
-                          }`}
-                        >
-                          {option.title}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            )}
+            <View className="mb-2" testID="exercise-equipment-picker">
+              <Text className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
+                {t('presetEquipment.label', { defaultValue: 'Equipment' })}
+              </Text>
+              <PresetEquipmentPicker
+                options={machineOptions}
+                value={{
+                  machineId: exercise.machine_id ?? null,
+                  text: exercise.equipment_brand ?? null,
+                }}
+                onChange={handleEquipmentChange}
+              />
+            </View>
             <Pressable
               onPress={() => setProgressionEditorOpen((prev) => !prev)}
               accessibilityRole="button"
@@ -1729,29 +1705,6 @@ function ActiveWorkoutExerciseCard({
                     </Text>
                   </View>
                 )}
-
-                <View>
-                  <Text className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mb-1">
-                    {t('activeWorkout.progression.equipmentBrand', {
-                      defaultValue: 'Equipment / Machine Brand',
-                    })}
-                  </Text>
-                  <FormInput
-                    value={editEquipmentBrand}
-                    onChangeText={(val) => {
-                      setEditEquipmentBrand(val);
-                      handleCommitProgression({
-                        equipmentBrand: val.trim() || null,
-                      });
-                    }}
-                    autoCapitalize="words"
-                    placeholder={t(
-                      'activeWorkout.progression.equipmentBrandPlaceholder',
-                      { defaultValue: 'e.g. Hammer Strength, Cable Stack' }
-                    )}
-                    style={{ height: 38, fontSize: 14, paddingHorizontal: 10 }}
-                  />
-                </View>
               </View>
             )}
           </View>
@@ -1834,6 +1787,7 @@ function ActiveWorkoutExerciseCard({
                 value={exercise.sets[0]?.rest_time}
                 values={exercise.sets.map((set) => set.rest_time)}
                 readOnly={readOnly}
+                measuredRests={measuredRests}
                 onPress={
                   readOnly
                     ? undefined
@@ -1933,7 +1887,18 @@ function ActiveWorkoutExerciseCard({
                   weightUnit
                 )}
                 weightUnit={weightUnit}
+                // The account's unit when this exercise is switched, so the
+                // graphic loads the same plates as the calculator (#4049).
+                preferredWeightUnit={
+                  unitSwitched?.weight
+                    ? weightUnit === 'kg'
+                      ? 'lbs'
+                      : 'kg'
+                    : undefined
+                }
                 equipment={plateEquipment}
+                machine={machine}
+                exerciseId={exercise.exercise_id}
               />
             )}
             {bestDisplay != null && (
@@ -1969,7 +1934,9 @@ function ActiveWorkoutExerciseCard({
             exerciseName={name}
             mode={mode}
             distanceUnit={distanceUnit}
-            onSwitchUnit={readOnly ? undefined : onSwitchUnit}
+            onSwitchUnit={
+              readOnly || ownUnit != null ? undefined : onSwitchUnit
+            }
             unitSwitched={unitSwitched?.distance}
             assumed={assumedSetValues?.[0] ?? null}
             state={((): SetRowState => {
@@ -1988,6 +1955,17 @@ function ActiveWorkoutExerciseCard({
             onUncomplete={isLive ? onUncomplete : undefined}
             onActivateSet={onActivateSetKeyed}
             onRegisterAccessoryHandle={onRegisterAccessoryHandle}
+          />
+        )}
+        {cardioForm && exercise.sets[0] != null && (
+          <CardioSetTargets
+            set={exercise.sets[0]}
+            mode={mode}
+            distanceUnit={distanceUnit}
+            accountDistanceUnit={workoutDistanceUnit}
+            exerciseName={name}
+            onCommitField={onCommitField}
+            onCommitTargets={onCommitCardioTargets}
           />
         )}
 
@@ -2019,9 +1997,7 @@ function ActiveWorkoutExerciseCard({
                 </Text>
                 {(readOnly || isLive) && modality === 'duration_distance' && (
                   <Text className="flex-1 text-center text-xs font-semibold uppercase text-text-muted">
-                    {distanceUnit === 'miles'
-                      ? t('workout.mi', { defaultValue: 'mi' })
-                      : t('workout.km', { defaultValue: 'km' })}
+                    {setDistanceUnitLabel(distanceUnit)}
                   </Text>
                 )}
               </>
@@ -2032,7 +2008,7 @@ function ActiveWorkoutExerciseCard({
                     <UnitChip
                       kind="weight"
                       weightUnit={weightUnit}
-                      distanceUnit={distanceUnit}
+                      distanceUnit={workoutDistanceUnit}
                       carry={weightDistance}
                       switched={unitSwitched?.weight ?? false}
                       onPress={() => onSwitchUnit('weight')}
@@ -2047,7 +2023,7 @@ function ActiveWorkoutExerciseCard({
                   <UnitChip
                     kind="distance"
                     weightUnit={weightUnit}
-                    distanceUnit={distanceUnit}
+                    distanceUnit={workoutDistanceUnit}
                     carry
                     switched={unitSwitched?.distance ?? false}
                     onPress={() => onSwitchUnit('distance')}
@@ -2156,6 +2132,17 @@ function ActiveWorkoutExerciseCard({
                   onAddSet={onAddSet}
                   onRegisterAccessoryHandle={onRegisterAccessoryHandle}
                 />
+                {modality === 'duration_distance' && (
+                  <CardioSetTargets
+                    set={set}
+                    mode={mode}
+                    distanceUnit={distanceUnit}
+                    accountDistanceUnit={workoutDistanceUnit}
+                    exerciseName={name}
+                    setNumber={index + 1}
+                    onCommitTargets={onCommitCardioTargets}
+                  />
+                )}
                 {!readOnly &&
                   expandedSetKey === renderKey &&
                   onCommitField != null && (

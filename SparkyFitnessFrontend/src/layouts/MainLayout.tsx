@@ -45,8 +45,12 @@ import { useCycleSettings } from '@/hooks/useCycle';
 import { useHiddenWebTabs } from '@/hooks/Settings/useHiddenWebTabs';
 import { useWebFeatures } from '@/hooks/Settings/useWebFeatures';
 import { visibleModuleTabs } from '@/constants/webTabs';
+import { AchievementNews } from '@/components/Achievements/AchievementNews';
+import { useAchievementsAvailable } from '@/hooks/Achievements/useAchievements';
 import { useChallengesAvailable } from '@/hooks/Challenges/useChallenges';
+import { useSocialStatus } from '@/hooks/Social/useSocial';
 import { cn } from '@/lib/utils';
+import { AccountNoticeBanner } from '@/components/Account/AccountNoticeBanner';
 import { getGridClassNormal } from '@/utils/layout';
 
 const SHOW_SPONSOR_BUTTON = true;
@@ -101,6 +105,9 @@ const MainLayout: React.FC<MainLayoutProps> = ({
   const { hidden: hiddenWebTabs } = useHiddenWebTabs();
   // Challenges show while the admin switch is on, on the owner's own account.
   const { available: challengesAvailable } = useChallengesAvailable();
+  const socialStatus = useSocialStatus();
+  const socialAvailable = socialStatus.data?.enabled === true;
+  const achievementsAvailable = useAchievementsAvailable();
   const moduleTabs = useMemo(
     () =>
       visibleModuleTabs(
@@ -108,9 +115,19 @@ const MainLayout: React.FC<MainLayoutProps> = ({
         hiddenWebTabs,
         isFeatureOn,
         cycleSettings,
-        challengesAvailable
+        challengesAvailable,
+        socialAvailable,
+        achievementsAvailable
       ),
-    [t, hiddenWebTabs, isFeatureOn, cycleSettings, challengesAvailable]
+    [
+      t,
+      hiddenWebTabs,
+      isFeatureOn,
+      cycleSettings,
+      challengesAvailable,
+      socialAvailable,
+      achievementsAvailable,
+    ]
   );
 
   const handleSignOut = async () => {
@@ -606,10 +623,13 @@ const MainLayout: React.FC<MainLayoutProps> = ({
           </div>
         </nav>
 
+        <AccountNoticeBanner showRequests={!isActingOnBehalf} />
+
         <div className="pb-16 sm:pb-0">
           {/* Don't mount a disallowed page while the redirect effect runs, or it
               fires requests the active profile isn't permitted to make. */}
           {isCurrentPathAllowed ? <Outlet /> : null}
+          <AchievementNews />
         </div>
 
         <SparkyChat />

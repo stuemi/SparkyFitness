@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
@@ -18,6 +18,12 @@ import FormInput from '../components/FormInput';
 import FormScreenChrome from '../components/FormScreenChrome';
 import Icon from '../components/Icon';
 import { TagInput } from '../components/TagInput';
+import i18n from '../localization/i18n';
+import ExerciseEquipmentLinkPicker from '../components/ExerciseEquipmentLinkPicker';
+import {
+  useExerciseEquipmentLinkChoice,
+  type EquipmentLinkChoice,
+} from '../hooks/useExerciseEquipmentLinks';
 import { useCreateExercise, useUpdateExercise } from '../hooks';
 import { useFoodLoggingPreferences } from '../hooks/useFoodLoggingPreferences';
 import Switch from '../components/ui/Switch';
@@ -28,12 +34,15 @@ import {
   guessHealthActivityType,
   HEALTH_ACTIVITY_TYPES,
   type HealthActivityType,
+  isCardioModality,
+  isExerciseDistanceUnit,
   isExerciseLoadConvention,
   isExerciseModality,
   isBodyweightModality,
   isHealthActivityType,
   loadConventionForModality,
   normalizeBodyweightPercentage,
+  type ExerciseDistanceUnit,
   type ExerciseLoadConvention,
   type ExerciseModality,
   CANONICAL_MUSCLES,
@@ -156,6 +165,8 @@ interface ExerciseFormState {
   healthActivityType: string;
   /** How logged weight and reps count toward volume (#3157). */
   loadConvention: ExerciseLoadConvention;
+  /** Own distance unit (#4307), or `ACCOUNT_DISTANCE_UNIT` to follow the account. */
+  distanceUnit: string;
   /** Percentage of body weight moved for bodyweight_reps (#2929). */
   bodyweightPercentageText: string;
   caloriesPerHourText: string;
@@ -168,6 +179,12 @@ interface ExerciseFormState {
   force: string | null;
   mechanic: string | null;
 }
+
+const ACCOUNT_DISTANCE_UNIT = 'account';
+
+/** The unit to save: null follows the account. */
+const savedDistanceUnit = (value: string): ExerciseDistanceUnit | null =>
+  isExerciseDistanceUnit(value) ? value : null;
 
 /**
  * The volume counting the form shows and saves: a per-hand choice made before
@@ -187,6 +204,11 @@ interface ExerciseFormBodyProps {
   state: ExerciseFormState;
   setState: React.Dispatch<React.SetStateAction<ExerciseFormState>>;
   showCategory: boolean;
+  /** The "Bar or machine" choice; left out, the field is not shown. */
+  equipmentLink?: {
+    choice: EquipmentLinkChoice;
+    setChoice: (choice: EquipmentLinkChoice) => void;
+  };
 }
 
 const hasAdvancedContent = (state: ExerciseFormState): boolean =>
@@ -216,10 +238,42 @@ const labelForOption = (
   return match?.label ?? value;
 };
 
+/**
+ * Keeps Save busy, and ignores more presses, until the whole save settles:
+ * the exercise and then its bar or machine, which the mutation's own pending
+ * state does not cover.
+ */
+function useSaveInFlight() {
+  const inFlight = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const run = useCallback(async (save: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await save();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }, []);
+  return { busy, run };
+}
+
+/** The exercise is saved; only its bar or machine could not be. */
+const showLinkSaveError = () =>
+  Toast.show({
+    type: 'error',
+    text1: i18n.t('plates.failedToSaveLink', {
+      defaultValue: 'Failed to save the bar or machine for this exercise.',
+    }),
+  });
+
 const ExerciseFormBody: React.FC<ExerciseFormBodyProps> = ({
   state,
   setState,
   showCategory,
+  equipmentLink,
 }) => {
   const { t } = useTranslation();
   const energyUnit = useEnergyUnit();
@@ -319,6 +373,40 @@ const ExerciseFormBody: React.FC<ExerciseFormBodyProps> = ({
       value: opt.value,
     }));
   }, [state.modality, localizeOption]);
+
+  // Only an exercise that logs a time and a distance has a unit to choose.
+  const distanceUnitOptions = useMemo(
+    () =>
+      isExerciseModality(state.modality) && isCardioModality(state.modality)
+        ? [
+            {
+              label: t('workout.exerciseDistanceUnit.account', {
+                defaultValue: 'Same as my settings',
+              }),
+              value: ACCOUNT_DISTANCE_UNIT,
+            },
+            {
+              label: t('workout.exerciseDistanceUnit.km', {
+                defaultValue: 'Kilometers (km)',
+              }),
+              value: 'km',
+            },
+            {
+              label: t('workout.exerciseDistanceUnit.miles', {
+                defaultValue: 'Miles (mi)',
+              }),
+              value: 'miles',
+            },
+            {
+              label: t('workout.exerciseDistanceUnit.m', {
+                defaultValue: 'Meters (m)',
+              }),
+              value: 'm',
+            },
+          ]
+        : [],
+    [state.modality, t]
+  );
 
   // Only an exercise that logs a weight against reps has volume to count, and a
   // bodyweight exercise has no pair of dumbbells.
@@ -451,6 +539,17 @@ const ExerciseFormBody: React.FC<ExerciseFormBodyProps> = ({
             (loadConvention) =>
               isExerciseLoadConvention(loadConvention) &&
               setState((prev) => ({ ...prev, loadConvention }))
+          )
+        : null}
+
+      {distanceUnitOptions.length > 0
+        ? renderPicker(
+            t('workout.exerciseDistanceUnit.label', {
+              defaultValue: 'Distance unit',
+            }),
+            distanceUnitOptions,
+            state.distanceUnit,
+            (distanceUnit) => setState((prev) => ({ ...prev, distanceUnit }))
           )
         : null}
 
@@ -675,6 +774,13 @@ const ExerciseFormBody: React.FC<ExerciseFormBodyProps> = ({
             />
           </View>
 
+          {equipmentLink && (
+            <ExerciseEquipmentLinkPicker
+              value={equipmentLink.choice}
+              onChange={equipmentLink.setChoice}
+            />
+          )}
+
           <View className="gap-1.5">
             <Text className="text-text-secondary text-sm font-medium">
               {t('workout.instructions', { defaultValue: 'Instructions' })}
@@ -741,6 +847,8 @@ const buildCreatePayload = (
   if (effectiveLoadConvention(state) !== 'total') {
     payload.load_convention = effectiveLoadConvention(state);
   }
+  const distanceUnit = savedDistanceUnit(state.distanceUnit);
+  if (distanceUnit) payload.distance_unit = distanceUnit;
   if (
     state.modality &&
     isBodyweightModality(state.modality as ExerciseModality)
@@ -776,6 +884,7 @@ const formStateFromExercise = (
     ? exercise.health_activity_type
     : AUTOMATIC_HEALTH_ACTIVITY_TYPE,
   loadConvention: exercise.load_convention ?? 'total',
+  distanceUnit: exercise.distance_unit ?? ACCOUNT_DISTANCE_UNIT,
   bodyweightPercentageText: String(exercise.bodyweight_percentage ?? 100),
   caloriesPerHourText:
     exercise.calories_per_hour > 0 ? String(exercise.calories_per_hour) : '',
@@ -816,6 +925,7 @@ const CreateExerciseMode: React.FC<CreateExerciseModeProps> = ({
           modalityManuallySet: false,
           healthActivityType: AUTOMATIC_HEALTH_ACTIVITY_TYPE,
           loadConvention: 'total',
+          distanceUnit: ACCOUNT_DISTANCE_UNIT,
           bodyweightPercentageText: '100',
           caloriesPerHourText: '',
           description: '',
@@ -829,6 +939,12 @@ const CreateExerciseMode: React.FC<CreateExerciseModeProps> = ({
         }
   );
   const { createExerciseAsync, isPending } = useCreateExercise();
+  const saveFlight = useSaveInFlight();
+  // The bar or plate-loaded machine (a copy starts from the original's).
+  const equipmentLink = useExerciseEquipmentLinkChoice(
+    duplicateOf?.id,
+    showLinkSaveError
+  );
   // Sharing (#2435): starts from the account's default and follows it until the
   // person touches the switch.
   const { shareExercisesPublic } = useFoodLoggingPreferences();
@@ -860,6 +976,7 @@ const CreateExerciseMode: React.FC<CreateExerciseModeProps> = ({
 
     try {
       const created = await createExerciseAsync(payload);
+      await equipmentLink.copyTo(created.id);
       Toast.show({
         type: 'success',
         text1: t('workout.exerciseCreated', {
@@ -883,13 +1000,18 @@ const CreateExerciseMode: React.FC<CreateExerciseModeProps> = ({
       }
       saveLabel={t('common.save', { defaultValue: 'Save' })}
       savingLabel={t('common.saving', { defaultValue: 'Saving…' })}
-      isSaving={isPending}
+      isSaving={isPending || saveFlight.busy}
       onSave={() => {
-        void handleSave();
+        void saveFlight.run(handleSave);
       }}
       onCancel={() => navigation.goBack()}
     >
-      <ExerciseFormBody state={state} setState={setState} showCategory />
+      <ExerciseFormBody
+        state={state}
+        setState={setState}
+        showCategory
+        equipmentLink={equipmentLink}
+      />
       <View className="bg-surface rounded-xl p-4 shadow-sm mt-3">
         <View className="flex-row items-center justify-between">
           <Text className="text-text-primary text-base flex-shrink">
@@ -960,6 +1082,10 @@ const buildEditPayload = (
   }
   if (effectiveLoadConvention(state) !== (initial.load_convention ?? 'total')) {
     payload.load_convention = effectiveLoadConvention(state);
+  }
+  const nextDistanceUnit = savedDistanceUnit(state.distanceUnit);
+  if (nextDistanceUnit !== (initial.distance_unit ?? null)) {
+    payload.distance_unit = nextDistanceUnit;
   }
   if (
     state.modality &&
@@ -1040,6 +1166,11 @@ const EditExerciseMode: React.FC<EditExerciseModeProps> = ({
     formStateFromExercise(exercise)
   );
   const { updateExerciseAsync, isPending } = useUpdateExercise();
+  const saveFlight = useSaveInFlight();
+  const equipmentLink = useExerciseEquipmentLinkChoice(
+    exercise.id,
+    showLinkSaveError
+  );
 
   const handleSave = async () => {
     const trimmedName = state.name.trim();
@@ -1060,12 +1191,15 @@ const EditExerciseMode: React.FC<EditExerciseModeProps> = ({
     const payload = buildEditPayload(exercise, state, calories.value);
 
     if (Object.keys(payload).length === 0) {
+      // Only the bar or machine may have changed.
+      await equipmentLink.save(exercise.id);
       navigation.goBack();
       return;
     }
 
     try {
       const updated = await updateExerciseAsync({ id: exercise.id, payload });
+      await equipmentLink.save(exercise.id);
       Toast.show({
         type: 'success',
         text1: t('workout.exerciseUpdated', {
@@ -1087,13 +1221,18 @@ const EditExerciseMode: React.FC<EditExerciseModeProps> = ({
       title={t('screens.editExercise', { defaultValue: 'Edit Exercise' })}
       saveLabel={t('common.save', { defaultValue: 'Save' })}
       savingLabel={t('common.saving', { defaultValue: 'Saving…' })}
-      isSaving={isPending}
+      isSaving={isPending || saveFlight.busy}
       onSave={() => {
-        void handleSave();
+        void saveFlight.run(handleSave);
       }}
       onCancel={() => navigation.goBack()}
     >
-      <ExerciseFormBody state={state} setState={setState} showCategory />
+      <ExerciseFormBody
+        state={state}
+        setState={setState}
+        showCategory
+        equipmentLink={equipmentLink}
+      />
     </FormScreenChrome>
   );
 };

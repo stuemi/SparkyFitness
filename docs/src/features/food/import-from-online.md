@@ -26,12 +26,12 @@ The food is copied into your library at that point, with the provider's nutrient
 
 ## The providers
 
-Each one is a switch in **Settings → Developer & Integrations → Food & Exercise Data Providers**. A provider with no key does not answer, and its results do not appear.
+Each one is a switch in **Settings → Developer & Integrations → Food & Exercise Data Providers**. A provider that needs a key does not answer without one, and its results do not appear. Matvaretabellen is shared by everyone: an admin imports it and switches it on, as [its page](/features/settings/matvaretabellen) describes.
 
 | Kind | Providers |
 | --- | --- |
 | Large branded catalogs | USDA Food Database, Open Food Facts, Nutritionix, FatSecret, YAZIO |
-| National food tables | Canadian Nutrient File, Swedish Food Agency (Livsmedelsverket), Swiss Food Database |
+| National food tables | Canadian Nutrient File, Swedish Food Agency (Livsmedelsverket), Swiss Food Database, Norwegian Food Database (Matvaretabellen) |
 | Food reference APIs | Food Info, NutrientGraph, CookTool |
 | Recipes | Mealie, Tandoor Recipes, Norish Recipes |
 
@@ -42,6 +42,10 @@ The national tables need no account. See [External Providers](/features/settings
 **Scan Barcode or Label** reads a barcode, or a photo of a nutrition label. The scan checks your library first, then your default provider, then Open Food Facts.
 
 A barcode that finds nothing offers **Other sources**: the same barcode against every other provider, each with its source, name, brand and macros. Choosing another source imports that product as a new food, even when the barcode matches one you already have.
+
+## A photo for an older food
+
+A food you saved without a picture, but with a barcode, shows **This food has no photo** on its page in the mobile app. **Find a photo on Open Food Facts** looks the barcode up and shows the product's picture; nothing changes until you press **Use this photo** (**No thanks** leaves the food as it is). It needs Open Food Facts switched on in your providers, and only appears on your own foods.
 
 ## If it does not work
 

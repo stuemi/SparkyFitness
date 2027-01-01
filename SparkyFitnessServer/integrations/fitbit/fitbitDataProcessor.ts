@@ -54,7 +54,8 @@ async function processFitbitProfile(
     userId,
     createdByUserId,
     syncDate,
-    { height }
+    { height },
+    'Fitbit'
   );
   log(
     'info',
@@ -129,7 +130,8 @@ async function processFitbitSteps(
         userId,
         createdByUserId,
         steps,
-        entryDate
+        entryDate,
+        'Fitbit'
       );
       log('info', `Upserted Fitbit steps for user ${userId} on ${entryDate}.`);
     }
@@ -158,7 +160,8 @@ async function processFitbitWeight(
       userId,
       createdByUserId,
       entryDate,
-      { weight }
+      { weight },
+      'Fitbit'
     );
     log(
       'info',
@@ -187,7 +190,8 @@ async function processFitbitBodyFat(
         userId,
         createdByUserId,
         entryDate,
-        { body_fat_percentage: fat }
+        { body_fat_percentage: fat },
+        'Fitbit'
       );
       log(
         'info',
@@ -720,7 +724,8 @@ async function processFitbitActivities(
           userId,
           createdByUserId,
           totalActivitySteps,
-          date
+          date,
+          'Fitbit'
         );
       }
     }
@@ -772,7 +777,7 @@ async function upsertCustomMeasurementLogic(
   } else {
     categoryId = category.id;
   }
-  await measurementRepository.upsertCustomMeasurement(
+  const written = await measurementRepository.upsertCustomMeasurement(
     userId,
     createdByUserId,
     categoryId,
@@ -782,8 +787,16 @@ async function upsertCustomMeasurementLogic(
     entryTimestamp,
     `Synced from Fitbit. Unit: ${unit}`,
     frequency,
-    'Fitbit'
+    'Fitbit',
+    undefined,
+    unit || undefined
   );
+  if (written === null) {
+    log(
+      'warn',
+      `Skipped Fitbit measurement for '${categoryName}' (user ${userId}): incompatible unit '${unit}'.`
+    );
+  }
 }
 export { processFitbitProfile };
 export { processFitbitHeartRate };

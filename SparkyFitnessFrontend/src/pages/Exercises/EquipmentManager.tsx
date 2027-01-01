@@ -41,6 +41,7 @@ import {
 import { ShoeFormDialog } from './ShoeFormDialog';
 import { PlateInventoryDialog } from './PlateInventoryDialog';
 import { MachinesSection } from './MachinesSection';
+import { FixedWeightsSection } from './FixedWeightsSection';
 
 const ShoeCard: React.FC<{
   shoe: ShoeResponse;
@@ -254,6 +255,7 @@ const PlateInventorySection: React.FC<{ canWrite: boolean }> = ({
         open={open}
         onOpenChange={setOpen}
         initial={config}
+        expectedUpdatedAt={stored?.updated_at ?? null}
         hasSaved={stored != null}
         onSubmit={(data) => save.mutateAsync(data)}
         onReset={() => {
@@ -268,7 +270,8 @@ const PlateInventorySection: React.FC<{ canWrite: boolean }> = ({
 
 /**
  * The Equipment section of the Exercises page: running shoes, bikes, the
- * plates and bars used by the plate calculator, and gym machines.
+ * plates and bars used by the plate calculator, gym machines and fixed
+ * weights.
  */
 const EquipmentManager: React.FC = () => {
   const { t } = useTranslation();
@@ -291,6 +294,13 @@ const EquipmentManager: React.FC = () => {
   const openMachineDialog = (machine: GymMachineResponse | null) => {
     setEditingMachine(machine);
     setMachineDialogOpen(true);
+  };
+  const [fixedWeightDialogOpen, setFixedWeightDialogOpen] = useState(false);
+  const [editingFixedWeight, setEditingFixedWeight] =
+    useState<GymMachineResponse | null>(null);
+  const openFixedWeightDialog = (item: GymMachineResponse | null) => {
+    setEditingFixedWeight(item);
+    setFixedWeightDialogOpen(true);
   };
 
   const openAdd = () => {
@@ -341,7 +351,7 @@ const EquipmentManager: React.FC = () => {
           <CardDescription>
             {t(
               'equipment.subtitle',
-              'Your running shoes, bikes, plates and bars, and gym machines.'
+              'Your running shoes, bikes, plates and bars, gym machines and fixed weights.'
             )}
           </CardDescription>
         </div>
@@ -354,6 +364,10 @@ const EquipmentManager: React.FC = () => {
             <Button onClick={() => openMachineDialog(null)}>
               <Plus className="mr-1 h-4 w-4" />
               {t('machines.addMachine', 'Add machine')}
+            </Button>
+            <Button onClick={() => openFixedWeightDialog(null)}>
+              <Plus className="mr-1 h-4 w-4" />
+              {t('fixedWeights.add', 'Add fixed weights')}
             </Button>
           </div>
         )}
@@ -395,6 +409,14 @@ const EquipmentManager: React.FC = () => {
           onDialogOpenChange={setMachineDialogOpen}
           editing={editingMachine}
           onEdit={openMachineDialog}
+        />
+
+        <FixedWeightsSection
+          canWrite={canWrite}
+          dialogOpen={fixedWeightDialogOpen}
+          onDialogOpenChange={setFixedWeightDialogOpen}
+          editing={editingFixedWeight}
+          onEdit={openFixedWeightDialog}
         />
 
         {!isActingOnBehalf && <PlateInventorySection canWrite={canWrite} />}

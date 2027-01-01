@@ -1,4 +1,5 @@
 import React from 'react';
+import ShareRow from '../components/share/ShareRow';
 import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
@@ -134,6 +135,15 @@ const ReportsScreen: React.FC<ReportsScreenProps> = ({ navigation }) => {
       onPress: () => navigation.navigate('OralCareReport'),
     },
     {
+      key: 'bowel',
+      icon: 'bowel',
+      title: t('reports.bowel', { defaultValue: 'Bowel movements' }),
+      subtitle: t('reports.bowelSubtitle', {
+        defaultValue: 'How often, what consistency and when',
+      }),
+      onPress: () => navigation.navigate('BowelReport'),
+    },
+    {
       key: 'compare',
       icon: 'swap-vertical',
       title: t('reports.compare', { defaultValue: 'Compare' }),
@@ -177,6 +187,21 @@ const ReportsScreen: React.FC<ReportsScreenProps> = ({ navigation }) => {
           }
         />
       )}
+      {/* Not one of the reorderable reports: it is there all year. */}
+      <Pressable
+        testID="year-in-review-link"
+        className="bg-surface rounded-xl px-4 py-4 mb-3 flex-row items-center shadow-sm"
+        onPress={() => navigation.navigate('YearInReview')}
+        style={({ pressed }) => (pressed ? { opacity: 0.7 } : null)}
+      >
+        <View className="mr-3">
+          <Icon name="sparkles" size={22} color="#999" />
+        </View>
+        <Text className="flex-1 mr-3 text-base font-semibold text-text-primary">
+          {t('yearInReview.open', { defaultValue: 'Year in Review' })}
+        </Text>
+        <Icon name="chevron-forward" size={20} color="#999" />
+      </Pressable>
       <View className="bg-surface rounded-xl overflow-hidden shadow-sm">
         {visibleLinks.map((link, index) => (
           <Pressable
@@ -203,6 +228,14 @@ const ReportsScreen: React.FC<ReportsScreenProps> = ({ navigation }) => {
           </Pressable>
         ))}
       </View>
+      <ShareRow
+        request={{ kind: 'week' }}
+        label={t('share.shareWeek', { defaultValue: 'Share my week' })}
+      />
+      <ShareRow
+        request={{ kind: 'progress' }}
+        label={t('share.shareProgress', { defaultValue: 'Share my progress' })}
+      />
     </ReportScreenLayout>
   );
 };

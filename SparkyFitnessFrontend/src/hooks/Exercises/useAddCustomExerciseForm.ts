@@ -6,11 +6,14 @@ import { toast } from '@/hooks/use-toast';
 import { HttpApiError } from '@/api/api';
 import { useAuth } from '@/hooks/useAuth';
 import { useCreateExerciseMutation } from '@/hooks/Exercises/useExercises';
+import { useExerciseEquipmentLinkChoice } from '@/hooks/ExerciseEquipmentLinks/useExerciseEquipmentLinks';
+import { useSubmitGuard } from '@/hooks/useSubmitGuard';
 import type { Exercise } from '@/types/exercises';
 import {
   deriveExerciseModality,
   isHealthActivityType,
   loadConventionForModality,
+  type ExerciseDistanceUnit,
   type ExerciseLoadConvention,
   type ExerciseModality,
 } from '@workspace/shared';
@@ -25,6 +28,8 @@ export function useAddCustomExerciseForm(
   const { t } = useTranslation();
   const { user } = useAuth();
   const { mutateAsync: createExercise } = useCreateExerciseMutation();
+  // The bar or plate-loaded machine the plate calculator loads for it.
+  const equipmentLink = useExerciseEquipmentLinkChoice();
 
   const [newExerciseName, setNewExerciseName] = useState('');
   const [newExerciseCategory, setNewExerciseCategory] = useState('general');
@@ -37,6 +42,8 @@ export function useAddCustomExerciseForm(
     useState(AUTOMATIC_HEALTH_ACTIVITY_TYPE);
   const [newExerciseLoadConvention, setNewExerciseLoadConvention] =
     useState<ExerciseLoadConvention>('total');
+  const [newExerciseDistanceUnit, setNewExerciseDistanceUnit] =
+    useState<ExerciseDistanceUnit | null>(null);
   const [newExerciseBodyweightPercentage, setNewExerciseBodyweightPercentage] =
     useState<number>(100);
   const [newExerciseCalories, setNewExerciseCalories] = useState(300);
@@ -75,6 +82,7 @@ export function useAddCustomExerciseForm(
     setPinnedModality(null);
     setNewExerciseHealthActivityType(AUTOMATIC_HEALTH_ACTIVITY_TYPE);
     setNewExerciseLoadConvention('total');
+    setNewExerciseDistanceUnit(null);
     setNewExerciseBodyweightPercentage(100);
     setNewExerciseCalories(300);
     setManualCaloriesPerHour(undefined);
@@ -89,12 +97,17 @@ export function useAddCustomExerciseForm(
     setNewExerciseInstructions('');
     setNewExerciseImages([]);
     setNewExerciseImageUrls([]);
+    equipmentLink.edit(null);
   };
 
   // A new exercise starts shared or private by the person's default (#2435).
   const { shareExercisesPublic } = useFoodLoggingPreferences();
 
-  const handleAddCustomExercise = async () => {
+  const { isSubmitting, run: runSubmit } = useSubmitGuard();
+
+  const handleAddCustomExercise = () => runSubmit(addCustomExercise);
+
+  const addCustomExercise = async () => {
     if (!user) return;
     try {
       const newExercise = {
@@ -109,6 +122,7 @@ export function useAddCustomExerciseForm(
           newExerciseLoadConvention,
           newExerciseModality
         ),
+        distance_unit: newExerciseDistanceUnit,
         bodyweight_percentage: newExerciseBodyweightPercentage,
         calories_per_hour:
           manualCaloriesPerHour !== undefined
@@ -135,13 +149,20 @@ export function useAddCustomExerciseForm(
       newExerciseImages.forEach((file) => formData.append('images', file));
 
       const createdExercise = await createExercise(formData);
-      toast({
-        title: t('common.success', 'Success'),
-        description: t(
-          'exercise.addExerciseDialog.addSuccess',
-          'Exercise added successfully'
-        ),
-      });
+      const linkSaved = createdExercise?.id
+        ? await equipmentLink.save(createdExercise.id)
+        : true;
+      // The web shows one toast at a time, so a failed bar or machine keeps
+      // its error toast; the exercise is added either way.
+      if (linkSaved) {
+        toast({
+          title: t('common.success', 'Success'),
+          description: t(
+            'exercise.addExerciseDialog.addSuccess',
+            'Exercise added successfully'
+          ),
+        });
+      }
       onExerciseAdded(createdExercise, 'custom');
       onOpenChange(false);
       reset();
@@ -228,6 +249,8 @@ export function useAddCustomExerciseForm(
     setNewExerciseHealthActivityType,
     newExerciseLoadConvention,
     setNewExerciseLoadConvention,
+    newExerciseDistanceUnit,
+    setNewExerciseDistanceUnit,
     newExerciseBodyweightPercentage,
     setNewExerciseBodyweightPercentage,
     newExerciseCalories,
@@ -252,7 +275,9 @@ export function useAddCustomExerciseForm(
     newExerciseInstructions,
     setNewExerciseInstructions,
     newExerciseImageUrls,
+    equipmentLink,
     handleAddCustomExercise,
+    isSubmitting,
     handleImageChange,
     handleRemoveImage,
     handleDragStart,

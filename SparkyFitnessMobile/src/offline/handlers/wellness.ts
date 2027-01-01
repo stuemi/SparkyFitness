@@ -16,8 +16,14 @@ import {
   symptomFreeDaysRootQueryKey,
   symptomOngoingQueryKey,
   journalRootQueryKey,
+  bowelTrackingQueryKeyRoot,
 } from '../../hooks/queryKeys';
 import { ApiError } from '../../services/api/errors';
+import {
+  createBowelMovement,
+  deleteBowelMovement,
+  updateBowelMovement,
+} from '../../services/api/bowelTrackingApi';
 import {
   createJournalEntry,
   deleteJournalEntry,
@@ -72,6 +78,7 @@ import type {
   SendResult,
 } from '../types';
 import {
+  BOWEL_LOG,
   CHECK_IN_UPSERT,
   CUSTOM_MEASUREMENT_SET,
   INJECTION_LOG,
@@ -83,6 +90,7 @@ import {
   SYMPTOM_FREE_SET,
   SYMPTOM_LOG,
   WELLNESS_PAYLOAD_VERSION,
+  type BowelPayload,
   type CheckInPayload,
   type CustomMeasurementPayload,
   type DosePayload,
@@ -143,7 +151,7 @@ async function sendCustomMeasurement(
   row: OutboxRow,
   config: Config
 ): Promise<void> {
-  const { entryDate, value, source, entryId, category, ...rest } =
+  const { entryDate, value, source, expectedUnit, entryId, category, ...rest } =
     row.payload as CustomMeasurementPayload;
   let { categoryId } = rest;
   if (categoryId.startsWith(NEW_CATEGORY_PREFIX)) {
@@ -168,6 +176,7 @@ async function sendCustomMeasurement(
         value,
         entry_date: entryDate,
         ...(source && { source }),
+        ...(expectedUnit !== undefined && { expected_unit: expectedUnit }),
       },
       config
     );
@@ -212,6 +221,12 @@ async function sendDose(row: OutboxRow, config: Config): Promise<SendResult> {
       )(dose.medicationId, dose.scheduleId);
 
       if (!entry) {
+        // A tap that observed a row must not fabricate a different outcome
+        // when that row is gone: the online guarded tap answers 404 and the
+        // slot stays as stored. A forced overwrite still creates.
+        if (dose.seenEntryId && dose.status && !dose.force) {
+          return { outcome: 'conflict' };
+        }
         if (dose.status) {
           await createEntry(
             {
@@ -237,6 +252,46 @@ async function sendDose(row: OutboxRow, config: Config): Promise<SendResult> {
           ? { outcome: 'synced' }
           : { outcome: 'conflict' };
       }
+      // The requested state already holds - e.g. the PUT committed but its
+      // answer was lost, so the tap was queued after the fact. Nothing to
+      // change and no stored decision to conflict with: a no-op success,
+      // not a conflict the person has to resolve.
+      if (
+        dose.status &&
+        entry.status === dose.status &&
+        entry.schedule_id === dose.scheduleId &&
+        (dose.notes === undefined || entry.notes === dose.notes)
+      ) {
+        return { outcome: 'synced' };
+      }
+      // A tap that observed the row's state transitions it only while that
+      // state still holds: a decision stored in between (e.g. skipped on
+      // another device) is newer and stands - the same answer the online
+      // guarded tap gets from the server's 409. A row queued by an older
+      // build names the entry it saw without its status: with nothing to
+      // compare, the replay conflicts for the person to decide rather than
+      // overwriting. A forced overwrite is the person's explicit choice and
+      // passes through.
+      if (
+        !dose.force &&
+        dose.status &&
+        dose.seenEntryId &&
+        (dose.seenStatus === undefined || entry.status !== dose.seenStatus)
+      ) {
+        return { outcome: 'conflict' };
+      }
+      // The schedule observed at tap time is compared before the write: a
+      // row cleared or claimed between the tap and this replay moved the
+      // ground the guard was made against, and the online tap would have
+      // answered 409 instead of re-attaching over the change.
+      if (
+        !dose.force &&
+        dose.status &&
+        dose.seenScheduleId !== undefined &&
+        entry.schedule_id !== dose.seenScheduleId
+      ) {
+        return { outcome: 'conflict' };
+      }
       if (!dose.status) {
         await removeIfThere(() => deleteEntry(entry.id, config));
       } else if (
@@ -251,6 +306,17 @@ async function sendDose(row: OutboxRow, config: Config): Promise<SendResult> {
             status: dose.status,
             taken_at: dose.takenAt ?? undefined,
             ...(dose.notes !== undefined && { notes: dose.notes }),
+            // Commit-time preconditions mirror the online guarded tap: the
+            // server rechecks the observed state, so a decision committed
+            // between this read and the write conflicts instead of
+            // overwriting. A forced overwrite carries no guard - the
+            // person chose this phone's version knowing the clash.
+            ...(dose.seenStatus !== undefined &&
+              !dose.force && {
+                expected_status: dose.seenStatus,
+                expected_entry_date: dose.entryDate,
+                expected_schedule_id: entry.schedule_id,
+              }),
           },
           config
         );
@@ -346,6 +412,16 @@ const sendInjection = sendEntry<
   remove: deleteInjection,
 });
 
+const sendBowel = sendEntry<
+  NonNullable<BowelPayload['create']>,
+  NonNullable<BowelPayload['patch']>
+>({
+  create: (body, clientId, config) =>
+    createBowelMovement({ ...body, client_id: clientId }, config),
+  patch: updateBowelMovement,
+  remove: deleteBowelMovement,
+});
+
 const sendSymptom = sendEntry<
   NonNullable<SymptomPayload['create']>,
   NonNullable<SymptomPayload['patch']>
@@ -420,6 +496,7 @@ const refreshSymptoms = () =>
 
 /** Makes the queued health logs sendable. Called once at app start. */
 export function registerWellnessHandlers(): void {
+  register(BOWEL_LOG, sendBowel, () => invalidate(bowelTrackingQueryKeyRoot));
   register(CHECK_IN_UPSERT, sendCheckIn, (row) => {
     if (!row.entryDate) return;
     invalidate(

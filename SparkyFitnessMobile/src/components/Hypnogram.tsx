@@ -1,19 +1,21 @@
 import { Canvas, RoundedRect } from '@shopify/react-native-skia';
-import type { RecordZone } from '@workspace/shared';
+import { restlessSpansInWindow, type RecordZone } from '@workspace/shared';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Text, View } from 'react-native';
+import { Text, useWindowDimensions, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import {
   isPlottedSleepStage,
   laneForStageType,
   SLEEP_STAGE_LANES,
+  type RestlessSegment,
   type SleepStageEvent,
 } from '../types/sleep';
 import { usePreferences } from '../hooks/usePreferences';
 import { formatClockTime } from '../utils/sleepDay';
 import { localizeSleepStage } from '../utils/sleepLocalization';
+import { READABLE_CONTENT_MAX_WIDTH } from './ReadableWidthLayout';
 
 /**
  * The stage vocabulary now lives in `types/sleep`, shared with the Dashboard sleep
@@ -162,6 +164,40 @@ export const getHypnogramWindow = (
   };
 };
 
+/**
+ * Lays restless spans out on the stages' own timeline. They are not stages (they overlap
+ * them), so they never widen the window; anything outside it is left out.
+ */
+export const buildRestlessSegments = (
+  restless: RestlessSegment[],
+  stages: SleepStageEvent[],
+  bounds: HypnogramBounds
+): { x: number; width: number }[] => {
+  const window = getHypnogramWindow(stages);
+  if (!window || window.endMs <= window.startMs || bounds.width <= 0) return [];
+  const pixelsPerMs = bounds.width / (window.endMs - window.startMs);
+
+  return restlessSpansInWindow(restless, window.startMs, window.endMs).map(
+    ({ startMs, endMs }) => ({
+      x: (startMs - window.startMs) * pixelsPerMs,
+      width: Math.max(MIN_SEGMENT_WIDTH, (endMs - startMs) * pixelsPerMs),
+    })
+  );
+};
+
+/** Restless seconds inside the stage window: what the chart draws and the total shows. */
+export const restlessSecondsInStages = (
+  restless: RestlessSegment[] | null | undefined,
+  stages: SleepStageEvent[]
+): number => {
+  const window = getHypnogramWindow(stages);
+  if (!window) return 0;
+  return restlessSpansInWindow(restless, window.startMs, window.endMs).reduce(
+    (sum, span) => sum + (span.endMs - span.startMs) / 1000,
+    0
+  );
+};
+
 const LANE_HEIGHT = 22;
 const LANE_GAP = 4;
 const SEGMENT_RADIUS = 3;
@@ -170,8 +206,9 @@ const SEGMENT_RADIUS = 3;
  * Drawn from the existing categorical palette rather than new `--color-sleep-*` tokens,
  * because `--color-cat-*` is already defined and tuned across Light, Dark, and AMOLED.
  */
-const LANE_COLOR_VARIABLES: Record<HypnogramLane, string> = {
+const LANE_COLOR_VARIABLES: Record<HypnogramLane | 'restless', string> = {
   awake: '--color-cat-orange',
+  restless: '--color-cat-amber',
   asleep: '--color-cat-slate',
   rem: '--color-cat-violet',
   light: '--color-cat-blue',
@@ -181,6 +218,8 @@ const LANE_COLOR_VARIABLES: Record<HypnogramLane, string> = {
 
 interface HypnogramProps {
   stages: SleepStageEvent[];
+  /** Restless spans, drawn in their own lane under Awake on nights that have them. */
+  restless?: RestlessSegment[] | null;
   /**
    * The wall clock the axis labels are read against — the session's recording zone, from
    * `resolveSleepZone`. Null renders them on the device's clock.
@@ -192,15 +231,31 @@ interface HypnogramProps {
  * A stage timeline: time across, sleep depth down, one block per stage event.
  *
  * A thin shell over `buildHypnogramSegments` — this component measures the available
- * width, picks theme colours, and draws. It contains no layout arithmetic.
+ * width and label positions, picks theme colours, and draws.
  */
-const Hypnogram: React.FC<HypnogramProps> = ({ stages, zone }) => {
+const Hypnogram: React.FC<HypnogramProps> = ({ stages, restless, zone }) => {
   const { t } = useTranslation();
   const { preferences } = usePreferences();
   const [chartWidth, setChartWidth] = useState(0);
+  const { width, fontScale } = useWindowDimensions();
+  const [containerWidth, setContainerWidth] = useState(0);
+  // Before the first measurement allow for the screen and card's 16pt gutters.
+  const availableWidth =
+    containerWidth || Math.min(width, READABLE_CONTENT_MAX_WIDTH) - 64;
+  const stacked = availableWidth / fontScale < 220;
+  const [laneY, setLaneY] = useState<
+    Partial<Record<HypnogramLane | 'restless', number>>
+  >({});
 
-  const visibleLanes = useMemo(() => hypnogramLanesToShow(stages), [stages]);
-  const chartHeight = visibleLanes.length * (LANE_HEIGHT + LANE_GAP);
+  const hasRestless = restlessSecondsInStages(restless, stages) > 0;
+  const visibleLanes = useMemo(
+    () =>
+      hypnogramLanesToShow(stages).flatMap(
+        (lane): (HypnogramLane | 'restless')[] =>
+          lane === 'awake' && hasRestless ? [lane, 'restless'] : [lane]
+      ),
+    [stages, hasRestless]
+  );
 
   const laneColors = useCSSVariable(
     visibleLanes.map((lane) => LANE_COLOR_VARIABLES[lane])
@@ -210,6 +265,12 @@ const Hypnogram: React.FC<HypnogramProps> = ({ stages, zone }) => {
     () => buildHypnogramSegments(stages, { width: chartWidth }),
     [stages, chartWidth]
   );
+  const restlessSegments = useMemo(
+    () => buildRestlessSegments(restless ?? [], stages, { width: chartWidth }),
+    [restless, stages, chartWidth]
+  );
+  const restlessLane = visibleLanes.indexOf('restless');
+  const restlessY = laneY.restless;
 
   const hasPlottedStages = stages.some((stage) =>
     isPlottedSleepStage(stage.stage_type)
@@ -224,7 +285,7 @@ const Hypnogram: React.FC<HypnogramProps> = ({ stages, zone }) => {
         <Text className="text-base font-semibold text-text-primary mb-2">
           {t('sleep.hypnogram', { defaultValue: 'Sleep Stages' })}
         </Text>
-        <Text className="text-sm text-text-muted">
+        <Text className="text-sm text-text-secondary">
           {t('sleep.hypnogramEmpty', {
             defaultValue: 'This source did not record sleep stages.',
           })}
@@ -244,32 +305,61 @@ const Hypnogram: React.FC<HypnogramProps> = ({ stages, zone }) => {
         {t('sleep.hypnogram', { defaultValue: 'Sleep Stages' })}
       </Text>
 
-      <View className="flex-row">
-        <View style={{ height: chartHeight }} className="justify-around mr-2">
+      <View
+        testID="hypnogram-container"
+        className="flex-row"
+        onLayout={({ nativeEvent }) =>
+          setContainerWidth(nativeEvent.layout.width)
+        }
+      >
+        <View className={stacked ? 'w-full' : 'max-w-[45%] mr-2'}>
           {visibleLanes.map((lane) => (
-            <Text
+            <View
               key={lane}
-              className="text-xs text-text-muted"
-              style={{ height: LANE_HEIGHT }}
+              testID={`hypnogram-lane-${lane}`}
+              className="justify-center"
+              style={{
+                minHeight: LANE_HEIGHT,
+                marginBottom: stacked ? 2 * LANE_GAP : LANE_GAP,
+                // The canvas overlays the label column when stacked.
+                paddingBottom: stacked ? LANE_HEIGHT + LANE_GAP : 0,
+              }}
+              onLayout={({ nativeEvent: { layout } }) => {
+                // A translated label can span multiple lines. Follow its actual
+                // row on the shared canvas instead of assuming a fixed line height.
+                const y =
+                  layout.y +
+                  (stacked
+                    ? layout.height - LANE_HEIGHT
+                    : (layout.height - LANE_HEIGHT) / 2);
+                setLaneY((current) =>
+                  current[lane] === y ? current : { ...current, [lane]: y }
+                );
+              }}
             >
-              {localizeSleepStage(t, lane)}
-            </Text>
+              <Text className="text-xs text-text-secondary">
+                {localizeSleepStage(t, lane)}
+              </Text>
+            </View>
           ))}
         </View>
 
         <View
-          className="flex-1"
-          style={{ height: chartHeight }}
+          testID="hypnogram-plot"
+          pointerEvents="none"
+          className={stacked ? 'absolute inset-0' : 'flex-1'}
           onLayout={(event) => setChartWidth(event.nativeEvent.layout.width)}
         >
           <Canvas style={{ flex: 1 }}>
             {segments.map((segment, index) => {
               const laneIndex = visibleLanes.indexOf(segment.lane);
+              const y = laneY[segment.lane];
+              if (y == null) return null;
               return (
                 <RoundedRect
                   key={`${segment.stageType}-${index}`}
                   x={segment.x}
-                  y={laneIndex * (LANE_HEIGHT + LANE_GAP)}
+                  y={y}
                   width={segment.width}
                   height={LANE_HEIGHT}
                   r={SEGMENT_RADIUS}
@@ -277,20 +367,32 @@ const Hypnogram: React.FC<HypnogramProps> = ({ stages, zone }) => {
                 />
               );
             })}
+            {restlessY != null &&
+              restlessSegments.map((segment, index) => (
+                <RoundedRect
+                  key={`restless-${index}`}
+                  x={segment.x}
+                  y={restlessY}
+                  width={segment.width}
+                  height={LANE_HEIGHT}
+                  r={Math.min(SEGMENT_RADIUS, segment.width / 2)}
+                  color={laneColors[restlessLane]}
+                />
+              ))}
           </Canvas>
         </View>
       </View>
 
       {window ? (
-        <View className="flex-row justify-between mt-1">
-          <Text className="text-xs text-text-muted">
+        <View className="flex-row flex-wrap justify-between gap-x-2 mt-1">
+          <Text className="text-xs text-text-secondary">
             {formatClockTime(
               new Date(window.startMs).toISOString(),
               preferences?.time_format,
               zone
             )}
           </Text>
-          <Text className="text-xs text-text-muted">
+          <Text className="text-xs text-text-secondary">
             {formatClockTime(
               new Date(window.endMs).toISOString(),
               preferences?.time_format,

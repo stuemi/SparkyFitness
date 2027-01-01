@@ -1,5 +1,12 @@
+import {
+  SettingsTarget,
+  SettingsTargetScrollView,
+  NotSearchable,
+} from '../components/SettingsTarget';
 import type { ReactElement } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,10 +27,18 @@ import { useActiveWorkoutBarPadding } from '../components/ActiveWorkoutBar';
 import { useScreenHeader } from '../hooks/useScreenHeader';
 import type { IconName } from '../components/Icon';
 import { useSetMobileFeatureChoice } from '../hooks/useFeatureChoices';
+import {
+  useAchievements,
+  useAchievementsServerStatus,
+  useLeaveAchievementLeaderboard,
+} from '../hooks/useAchievements';
 import { useRefetchOnFocus } from '../hooks/useRefetchOnFocus';
 import { useCycleSwitch, useMobileFeatures } from '../hooks/useMobileFeatures';
 import { useNativeIOSHeadersActive } from '../services/nativeTabBarPreference';
-import type { RootStackScreenProps } from '../types/navigation';
+import type {
+  RootStackParamList,
+  RootStackScreenProps,
+} from '../types/navigation';
 
 function groupLabel(t: TFunction, group: FeatureGroup): string {
   switch (group) {
@@ -98,26 +113,28 @@ function CycleFeatureRows() {
 
   return (
     <>
-      <SettingsRow
-        icon="wellness"
-        title={title}
-        subtitle={subtitle}
-        subtitleNumberOfLines={0}
-        testID="feature-row-cycle"
-        rightAccessory={
-          <Switch
-            accessibilityLabel={title}
-            value={cycle.on}
-            disabled={cycle.isPending}
-            onValueChange={cycle.setOn}
-            testID="feature-switch-cycle"
-          />
-        }
-      />
+      <NotSearchable reason="the caller wraps each feature">
+        <SettingsRow
+          icon="wellness"
+          title={title}
+          subtitle={subtitle}
+          subtitleNumberOfLines={0}
+          testID="feature-row-cycle"
+          rightAccessory={
+            <Switch
+              accessibilityLabel={title}
+              value={cycle.on}
+              disabled={cycle.isPending}
+              onValueChange={cycle.setOn}
+              testID="feature-switch-cycle"
+            />
+          }
+        />
+      </NotSearchable>
       {cycle.needsSetup && (
-        <>
-          <View className="h-px bg-border-subtle" />
+        <NotSearchable reason="the caller wraps each feature">
           <SettingsRow
+            nested
             title={t('featureSettings.cycle.setupAction', {
               defaultValue: 'Set up',
             })}
@@ -128,7 +145,7 @@ function CycleFeatureRows() {
             onPress={cycle.openSetup}
             testID="feature-setup-cycle"
           />
-        </>
+        </NotSearchable>
       )}
     </>
   );
@@ -158,9 +175,14 @@ function ChoiceFeatureRows({
   useRefetchOnFocus(choice.reload, choice.state === 'serverTooOld');
   const lines = [
     description,
-    t('featureSettings.appOnly', {
-      defaultValue: 'Only this app. The website has its own switch.',
-    }),
+    isFeatureOffered(feature, 'web')
+      ? t('featureSettings.appOnly', {
+          defaultValue:
+            'Affects mobile apps only. The website has its own switch.',
+        })
+      : t('featureSettings.mobileOnly', {
+          defaultValue: 'Affects mobile apps only.',
+        }),
   ];
   if (choice.state === 'serverTooOld') {
     lines.push(
@@ -172,22 +194,24 @@ function ChoiceFeatureRows({
 
   return (
     <>
-      <SettingsRow
-        icon={icon}
-        title={title}
-        subtitle={lines.join('\n')}
-        subtitleNumberOfLines={0}
-        testID={`feature-row-${feature}`}
-        rightAccessory={
-          <Switch
-            accessibilityLabel={title}
-            value={isEnabled(feature)}
-            disabled={choice.state !== 'ready' || choice.isPending}
-            onValueChange={(on) => choice.setFeatureOn(feature, on)}
-            testID={`feature-switch-${feature}`}
-          />
-        }
-      />
+      <NotSearchable reason="the caller wraps each feature">
+        <SettingsRow
+          icon={icon}
+          title={title}
+          subtitle={lines.join('\n')}
+          subtitleNumberOfLines={0}
+          testID={`feature-row-${feature}`}
+          rightAccessory={
+            <Switch
+              accessibilityLabel={title}
+              value={isEnabled(feature)}
+              disabled={choice.state !== 'ready' || choice.isPending}
+              onValueChange={(on) => choice.setFeatureOn(feature, on)}
+              testID={`feature-switch-${feature}`}
+            />
+          }
+        />
+      </NotSearchable>
       {choice.state === 'loadFailed' && (
         <>
           <View className="h-px bg-border-subtle" />
@@ -235,6 +259,21 @@ function ImmunizationsFeatureRows() {
       description={t('featureSettings.immunizations.description', {
         defaultValue:
           'Keep a record of the vaccines you have had, with dose, lot and next-due date.',
+      })}
+    />
+  );
+}
+
+function InjuriesFeatureRows() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRows
+      feature="injuries"
+      icon="injuries"
+      title={t('injuries.title', { defaultValue: 'Injuries' })}
+      description={t('featureSettings.injuries.description', {
+        defaultValue:
+          'Follow an injury with 0 to 10 pain ratings beside your running and lifting.',
       })}
     />
   );
@@ -289,6 +328,23 @@ function OralCareFeatureRows() {
       description={t('featureSettings.oralCare.description', {
         defaultValue:
           'Log brushing, flossing and the rest, with a daily goal and a streak. While it is off, brushing reminders stop and come back when you turn it on.',
+      })}
+    />
+  );
+}
+
+function BowelFeatureRows() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRows
+      feature="bowelTracking"
+      icon="bowel"
+      title={t('featureSettings.bowelTracking.title', {
+        defaultValue: 'Bowel movements',
+      })}
+      description={t('featureSettings.bowelTracking.description', {
+        defaultValue:
+          'Log bowel movements with the Bristol scale and see them over time. While it is off, its reminder stops and comes back when you turn it on.',
       })}
     />
   );
@@ -370,6 +426,23 @@ function AiCoachesFeatureRows() {
   );
 }
 
+function RecipeBookFeatureRows() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRows
+      feature="recipeBook"
+      icon="book"
+      title={t('featureSettings.recipeBook.title', {
+        defaultValue: 'Recipe book',
+      })}
+      description={t('featureSettings.recipeBook.description', {
+        defaultValue:
+          'Show recipe details, filters, cooking instructions and imports from a link, text or photo. Saved meals stay available when this is off.',
+      })}
+    />
+  );
+}
+
 /** The Library tab becomes the recipe library; the rest of Library is one tap
  * away from it. Off by default. */
 function RecipesTabFeatureRows() {
@@ -389,20 +462,136 @@ function RecipesTabFeatureRows() {
   );
 }
 
-function RoutinesFeatureRows() {
+function RepCountingFeatureRows() {
   const { t } = useTranslation();
   return (
     <ChoiceFeatureRows
-      feature="routines"
-      icon="check-in"
-      title={t('featureSettings.routines.title', {
-        defaultValue: 'Routines',
+      feature="repCounting"
+      icon="camera"
+      title={t('featureSettings.repCounting.title', {
+        defaultValue: 'Rep counting (beta)',
       })}
-      description={t('featureSettings.routines.description', {
+      description={t('featureSettings.repCounting.description', {
         defaultValue:
-          'Scheduled habits to tick off, such as brushing or skincare, with reminders and streaks. While it is off, routine reminders stop and come back when you turn it on.',
+          'Count reps with the camera and teach your own movement. You always confirm the number.',
       })}
     />
+  );
+}
+
+function RoutinesFeatureRows() {
+  const { t } = useTranslation();
+  const { isEnabled } = useMobileFeatures();
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  return (
+    <>
+      <ChoiceFeatureRows
+        feature="routines"
+        icon="check-in"
+        title={t('featureSettings.routines.title', {
+          defaultValue: 'Routines',
+        })}
+        description={t('featureSettings.routines.description', {
+          defaultValue:
+            'Scheduled habits to tick off, such as brushing or skincare, with reminders and streaks. While it is off, routine reminders stop and come back when you turn it on.',
+        })}
+      />
+      {isEnabled('routines') && (
+        <NotSearchable reason="the caller wraps each feature">
+          <SettingsRow
+            nested
+            title={t('featureSettings.routines.setupAction', {
+              defaultValue: 'Add a routine',
+            })}
+            subtitle={t('featureSettings.routines.setupNote', {
+              defaultValue:
+                'Routines are Yes / No custom measurements. Add and edit them in Settings → Custom Measurements.',
+            })}
+            subtitleNumberOfLines={0}
+            onPress={() =>
+              navigation.navigate('CustomCategoryEdit', { asRoutine: true })
+            }
+            testID="feature-setup-routines"
+          />
+        </NotSearchable>
+      )}
+    </>
+  );
+}
+
+function SeasonalFeatureRows() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRows
+      feature="seasonal"
+      icon="sparkles"
+      title={t('featureSettings.seasonal.title', {
+        defaultValue: 'Seasonal effects',
+      })}
+      description={t('featureSettings.seasonal.description', {
+        defaultValue:
+          'Snow around Christmas, fireworks around New Year, and your Year in Review on the Dashboard around them.',
+      })}
+    />
+  );
+}
+
+function SocialFeatureRows() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRows
+      feature="social"
+      icon="people"
+      title={t('featureSettings.social.title', { defaultValue: 'Social' })}
+      description={t('featureSettings.social.description', {
+        defaultValue:
+          'Share workouts and meals with people on your server, and follow others. Turning it off hides Social; it does not delete your posts.',
+      })}
+    />
+  );
+}
+
+function AchievementsFeatureRows() {
+  const { t } = useTranslation();
+  const off = !useMobileFeatures().isEnabled('achievements');
+  const serverOn = useAchievementsServerStatus(off).data?.enabled === true;
+  // Off here only: the website may still show it, and so may the board.
+  const { data } = useAchievements({ enabled: off && serverOn });
+  const leave = useLeaveAchievementLeaderboard();
+  return (
+    <>
+      <ChoiceFeatureRows
+        feature="achievements"
+        icon="medal"
+        title={t('achievements.title', { defaultValue: 'Achievements' })}
+        description={t('featureSettings.achievements.description', {
+          defaultValue:
+            'XP, levels and badges for what you already log, weekly quests and an optional leaderboard. Scoring goes on while it is off, so you lose nothing.',
+        })}
+      />
+      {off && data?.leaderboard.joined ? (
+        <View className="px-4 pb-4 gap-3 items-start">
+          <Text className="text-sm text-text-secondary">
+            {t('featureSettings.achievements.stillJoined', {
+              defaultValue:
+                'You joined the leaderboard. Others stop seeing you once Achievements is also off on the website, or when you leave.',
+            })}
+          </Text>
+          <NotSearchable reason="only shown while the feature is off">
+            <Button
+              variant="secondary"
+              loading={leave.isPending}
+              onPress={() => leave.mutate()}
+            >
+              {t('achievements.leaderboard.leave', {
+                defaultValue: 'Leave leaderboard',
+              })}
+            </Button>
+          </NotSearchable>
+        </View>
+      ) : null}
+    </>
   );
 }
 
@@ -433,12 +622,16 @@ function FeatureRows({ feature }: { feature: FeatureKey }): ReactElement {
       return <MedicationsFeatureRows />;
     case 'labResults':
       return <LabResultsFeatureRows />;
+    case 'injuries':
+      return <InjuriesFeatureRows />;
     case 'immunizations':
       return <ImmunizationsFeatureRows />;
     case 'bloodPressure':
       return <BloodPressureFeatureRows />;
     case 'oralCare':
       return <OralCareFeatureRows />;
+    case 'bowelTracking':
+      return <BowelFeatureRows />;
     case 'routines':
       return <RoutinesFeatureRows />;
     case 'symptoms':
@@ -449,10 +642,20 @@ function FeatureRows({ feature }: { feature: FeatureKey }): ReactElement {
       return <MindfulnessFeatureRows />;
     case 'aiCoaches':
       return <AiCoachesFeatureRows />;
+    case 'recipeBook':
+      return <RecipeBookFeatureRows />;
     case 'recipesTab':
       return <RecipesTabFeatureRows />;
+    case 'repCounting':
+      return <RepCountingFeatureRows />;
+    case 'seasonal':
+      return <SeasonalFeatureRows />;
     case 'nutriScore':
       return <NutriScoreFeatureRows />;
+    case 'social':
+      return <SocialFeatureRows />;
+    case 'achievements':
+      return <AchievementsFeatureRows />;
   }
 }
 
@@ -465,6 +668,7 @@ export default function FeatureSettingsScreen(
 ) {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  const showRecipeBook = useMobileFeatures().isEnabled('recipeBook');
   const usesNativeHeader = useNativeIOSHeadersActive();
   const activeWorkoutBarPadding = useActiveWorkoutBarPadding('stack');
   const header = useScreenHeader({
@@ -475,7 +679,7 @@ export default function FeatureSettingsScreen(
   return (
     <View className="flex-1 bg-background">
       {header}
-      <ScrollView
+      <SettingsTargetScrollView
         contentContainerStyle={{
           padding: 16,
           paddingBottom: insets.bottom + 80 + activeWorkoutBarPadding,
@@ -493,13 +697,24 @@ export default function FeatureSettingsScreen(
           const keys = FEATURE_KEYS.filter(
             (key) =>
               OPTIONAL_FEATURES[key].group === group &&
-              isFeatureOffered(key, 'mobile')
+              isFeatureOffered(key, 'mobile') &&
+              (key !== 'recipesTab' || showRecipeBook)
           );
           if (keys.length === 0) return null;
           return (
             <SettingsRowGroup key={group} title={groupLabel(t, group)}>
               {keys.map((key) => (
-                <FeatureRows key={key} feature={key} />
+                <SettingsTarget
+                  key={key}
+                  id={`feature.${key}`}
+                  standsInFor={[
+                    key === 'recipeBook' &&
+                      !showRecipeBook &&
+                      'feature.recipesTab',
+                  ]}
+                >
+                  <FeatureRows feature={key} />
+                </SettingsTarget>
               ))}
             </SettingsRowGroup>
           );
@@ -510,7 +725,7 @@ export default function FeatureSettingsScreen(
               'Turning a feature off only hides it: nothing is deleted, and syncs and imports keep running.',
           })}
         </Text>
-      </ScrollView>
+      </SettingsTargetScrollView>
     </View>
   );
 }

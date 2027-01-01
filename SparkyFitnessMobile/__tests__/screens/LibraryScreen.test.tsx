@@ -1,5 +1,7 @@
 import React from 'react';
+import { mockWindowSize } from '../helpers/mockWindowSize';
 import { RefreshControl } from 'react-native';
+import CreateTile from '../../src/components/CreateTile';
 import { act, render, fireEvent, waitFor } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -15,6 +17,11 @@ import {
 import { fetchExercisesCount } from '../../src/services/api/exerciseApi';
 import { fetchFoodsPage } from '../../src/services/api/foodsApi';
 import { fetchWorkoutPresetsPage } from '../../src/services/api/workoutPresetsApi';
+
+// Needs a navigator, which these tests render without.
+jest.mock('../../src/hooks/useHideNativeHeaderOnScroll', () => ({
+  useHideNativeHeaderOnScroll: jest.fn(),
+}));
 
 jest.mock('../../src/hooks', () => ({
   useFoods: jest.fn(),
@@ -160,7 +167,7 @@ describe('LibraryScreen', () => {
     fetchCounts = [],
   }: { fetchCounts?: CountQueryName[] } = {}) => {
     const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
     });
 
     if (!fetchCounts.includes('foods')) {
@@ -429,21 +436,28 @@ describe('LibraryScreen', () => {
       expect(mockUseMedications).toHaveBeenLastCalledWith({ enabled: false });
     });
 
-    it('draws no divider under the last row, whichever rows show', () => {
+    it('draws no divider under the last row of a group', () => {
       const on = renderScreen();
-      expect(rowOf(on, 'Water containers').props.className).toContain(
+      expect(rowOf(on, 'Water containers').props.className).not.toContain(
         'border-b'
       );
-      expect(rowOf(on, 'Medications').props.className).not.toContain(
+      expect(rowOf(on, 'Medications').props.className).toContain('border-b');
+      expect(rowOf(on, 'Immunizations').props.className).not.toContain(
         'border-b'
       );
-      on.unmount();
+    });
 
-      mockFeaturesOff = new Set(['medications']);
-      const off = renderScreen();
-      expect(rowOf(off, 'Water containers').props.className).not.toContain(
-        'border-b'
-      );
+    it('drops the Health group when all of its features are off', () => {
+      mockFeaturesOff = new Set([
+        'medications',
+        'bloodPressure',
+        'labResults',
+        'immunizations',
+        'injuries',
+      ]);
+      const screen = renderScreen();
+      expect(screen.queryByText('Health')).toBeNull();
+      expect(screen.getByText('Training')).toBeTruthy();
     });
 
     it('refetches medications on pull-to-refresh only while it is on', async () => {
@@ -477,6 +491,43 @@ describe('LibraryScreen', () => {
     const screen = renderScreen();
     fireEvent.press(screen.getByText('Water containers'));
     expect(navigation.navigate).toHaveBeenCalledWith('WaterContainers');
+  });
+
+  describe('create tiles', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+    it.each([
+      [320, 288, 1, 'w-[48%]'],
+      [320, 288, 1.15, 'w-[48%]'],
+      [360, 328, 1.12, 'w-[48%]'],
+      [360, 328, 1.15, 'w-[48%]'],
+      [360, 328, 1.35, 'w-full'],
+      [360, 328, 3.2, 'w-full'],
+      [402, 370, 3.571, 'w-full'],
+      [1024, 288, 1.3, 'w-full'],
+      [1024, 688, 1.3, 'w-[48%]'],
+    ])(
+      'fits at window %i, grid %i, scale %f',
+      (width, gridWidth, fontScale, widthClass) => {
+        mockWindowSize(width, fontScale);
+        const screen = renderScreen();
+        fireEvent(screen.getByTestId('library-create-grid'), 'layout', {
+          nativeEvent: { layout: { width: gridWidth } },
+        });
+        const tiles = screen.UNSAFE_getAllByType(CreateTile);
+        expect(tiles).toHaveLength(4);
+        for (const tile of tiles)
+          expect(tile.props.className).toContain(widthClass);
+        for (const label of ['Workout preset', 'Exercise routine']) {
+          const { numberOfLines, maxFontSizeMultiplier, allowFontScaling } =
+            screen.getByText(label).props;
+          expect(numberOfLines).toBeUndefined();
+          expect(maxFontSizeMultiplier).toBeUndefined();
+          expect(allowFontScaling).not.toBe(false);
+        }
+      }
+    );
   });
 
   it('does not queue multiple create screens during the same navigation transition', () => {

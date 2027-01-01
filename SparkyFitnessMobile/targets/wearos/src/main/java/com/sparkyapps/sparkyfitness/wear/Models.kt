@@ -14,7 +14,8 @@ enum class WatchPage(val key: String, val label: String) {
   TREND("trend", "Trend"),
   WORKOUT("workout", "Workout"),
   FASTING("fasting", "Fasting"),
-  STEPS("steps", "Steps");
+  STEPS("steps", "Steps"),
+  BOWEL("bowel", "Bowel");
 
   /**
    * The optional feature (#3487) the page belongs to, by its phone key (`WATCH_PAGE_FEATURES` in
@@ -24,12 +25,13 @@ enum class WatchPage(val key: String, val label: String) {
     get() = when (this) {
       MEDICATIONS -> "medications"
       FASTING -> "fasting"
+      BOWEL -> "bowelTracking"
       else -> null
     }
 
   companion object {
     val defaultOrder = listOf(
-      GOALS, WATER, MEDICATIONS, ENTRY, TREND, WORKOUT, FASTING, STEPS
+      GOALS, WATER, MEDICATIONS, ENTRY, TREND, WORKOUT, FASTING, STEPS, BOWEL
     )
 
     fun fromKey(key: String?): WatchPage? =
@@ -521,6 +523,8 @@ data class PlannedExercise(
   val exerciseId: String? = null,
   val supersetRun: Int? = null,
   val bodyweight: Boolean? = null,
+  /** The phone asks the watch to count this exercise's reps. */
+  val countReps: Boolean? = null,
   val equipment: String? = null,
   val plates: WatchPlateConfig? = null,
   val imageKey: String? = null,
@@ -536,6 +540,10 @@ data class ActiveWorkoutPlan(
   val setOrder: List<String>,
   val workoutFormat: String? = null,
   val timeCapSeconds: Int? = null,
+  /** Timed part by part: each set is one part, with no rest between. */
+  val splitClock: Boolean = false,
+  /** When the race clock started, after the countdown. */
+  val splitStartedAtMs: Long? = null,
   val startedAtMs: Long? = null,
   val armedAtMs: Long? = null,
   val capEndsAtMs: Long? = null,
@@ -755,7 +763,9 @@ data class SetValues(
   val reps: Double? = null,
   val durationSec: Int? = null,
   val previousDurationSec: Int? = null,
-  val distanceKm: Double? = null
+  val distanceKm: Double? = null,
+  /** False when the phone filled reps in from history. Null from an older phone. */
+  val repsTyped: Boolean? = null
 )
 
 sealed class PhoneRest {
@@ -967,4 +977,11 @@ fun formatWaterAmount(
   }
   "liter", "l" -> String.format(locale, "%.2fL", ml / 1000.0)
   else -> String.format(locale, "%d ml", ml.roundToInt())
+}
+
+/** Seconds from the session start to the race clock's start (the countdown). */
+fun ActiveWorkoutPlan?.splitOffsetSec(): Int {
+  val split = this?.splitStartedAtMs ?: return 0
+  val started = this.startedAtMs ?: return 0
+  return maxOf(0, ((split - started) / 1000).toInt())
 }

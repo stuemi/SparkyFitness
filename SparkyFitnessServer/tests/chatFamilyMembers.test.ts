@@ -55,8 +55,11 @@ describe('chat tools for a family member', () => {
       Object.keys(tools).filter((name) => !offered.includes(name))
     ).toEqual([
       'sparky_manage_run_program',
+      'sparky_plan_training_week',
+      'sparky_plan_season',
       'sparky_food_assistant_state',
       'sparky_get_blood_alcohol',
+      'sparky_get_achievements',
       'sparky_daily_checkin_wizard',
       'sparky_analyze_food_image',
       'sparky_estimate_meal_description',
@@ -90,6 +93,27 @@ describe('chat tools for a family member', () => {
     expect(schema.safeParse({ ...log, family_member_id: 'me' }).success).toBe(
       true
     );
+  });
+
+  it('lifts only the account from a matching action wrapper', () => {
+    const schema = surface([{ id: ALEX, name: 'Alex' }]).sparky_manage_food
+      .inputSchema as z.ZodType;
+    const log = { action: 'log_food', food_name: 'oats' };
+    const account = { family_member_id: ALEX };
+    expect(schema.parse({ ...log, log_food: account })).toEqual({
+      ...log,
+      ...account,
+    });
+    const copy = { action: 'copy_from_yesterday' };
+    expect(schema.safeParse({ ...copy, log_food: account }).success).toBe(
+      false
+    );
+    expect(
+      schema.safeParse({
+        ...copy,
+        copy_from_yesterday: { ...account, mealType: 'breakfast' },
+      }).success
+    ).toBe(false);
   });
 
   it('still refuses unknown fields where a tool did before', () => {

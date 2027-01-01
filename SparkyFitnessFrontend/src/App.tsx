@@ -34,8 +34,10 @@ import {
 import { AuthProvider, useAuth } from '@/hooks/useAuth';
 import MfaRequirementGate from '@/components/MfaRequirementGate';
 import { useInviteAcrossSignIn } from '@/hooks/Challenges/useInviteAcrossSignIn';
+import { useSharedMealAcrossSignIn } from '@/hooks/Foods/useSharedMealAcrossSignIn';
 import OidcCallback from '@/components/OidcCallback';
 import { FeatureRoute } from '@/components/FeatureRoute';
+import { SeasonalLayer } from '@/components/seasonal/SeasonalLayer';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import {
   useCurrentVersionQuery,
@@ -52,6 +54,9 @@ import { useTranslation } from 'react-i18next';
 const Auth = lazyWithChunkRecovery(() => import('@/pages/Auth/Auth'));
 const OAuthConsent = lazyWithChunkRecovery(
   () => import('@/pages/Auth/OAuthConsent')
+);
+const AcceptInvite = lazyWithChunkRecovery(
+  () => import('@/pages/Auth/AcceptInvite')
 );
 const ForgotPassword = lazyWithChunkRecovery(
   () => import('@/pages/Auth/ForgotPassword')
@@ -71,11 +76,24 @@ const FoodDatabaseManager = lazyWithChunkRecovery(
 );
 const Reports = lazyWithChunkRecovery(() => import('./pages/Reports/Reports'));
 const Labs = lazyWithChunkRecovery(() => import('./pages/Labs/Labs'));
+const Injuries = lazyWithChunkRecovery(
+  () => import('./pages/Injuries/Injuries')
+);
+const InjuryDetail = lazyWithChunkRecovery(
+  () => import('./pages/Injuries/InjuryDetail')
+);
 const Immunizations = lazyWithChunkRecovery(
   () => import('./pages/Immunizations/Immunizations')
 );
+const Social = lazyWithChunkRecovery(() => import('./pages/Social/Social'));
 const Challenges = lazyWithChunkRecovery(
   () => import('./pages/Challenges/Challenges')
+);
+const Achievements = lazyWithChunkRecovery(
+  () => import('./pages/Achievements/Achievements')
+);
+const SharedMealLink = lazyWithChunkRecovery(
+  () => import('./pages/Foods/SharedMealLink')
 );
 const ChallengeJoinLink = lazyWithChunkRecovery(
   () => import('./pages/Challenges/ChallengeJoinLink')
@@ -91,6 +109,9 @@ const CyclePage = lazyWithChunkRecovery(
 );
 const ExerciseDatabaseManager = lazyWithChunkRecovery(
   () => import('./pages/Exercises/Exercises')
+);
+const TrainingCalendar = lazyWithChunkRecovery(
+  () => import('./pages/Exercises/TrainingCalendar/TrainingCalendar')
 );
 const TrainingPrograms = lazyWithChunkRecovery(
   () => import('./pages/Exercises/TrainingPrograms/TrainingPrograms')
@@ -130,6 +151,9 @@ const OuraCallback = lazyWithChunkRecovery(
 const HuaweiCallback = lazyWithChunkRecovery(
   () => import('@/pages/Integrations/HuaweiCallback')
 );
+const DexcomCallback = lazyWithChunkRecovery(
+  () => import('@/pages/Integrations/DexcomCallback')
+);
 const GoogleHealthCallback = lazyWithChunkRecovery(
   () => import('@/pages/Integrations/GoogleHealthCallback')
 );
@@ -148,6 +172,7 @@ const PrivateRoute = ({ children }: { children: React.ReactNode }) => {
   const { user, loading } = useAuth();
   // A signed-out invite link resumes its join after sign-in.
   useInviteAcrossSignIn(!!user, loading);
+  useSharedMealAcrossSignIn(!!user, loading);
 
   if (loading) {
     return (
@@ -241,6 +266,7 @@ const Root = () => {
               <ActiveUserProvider>
                 <WaterContainerProvider>
                   <LanguageHandler />
+                  <SeasonalLayer />
                   <AppSetup
                     setLatestRelease={setLatestRelease}
                     setShowNewReleaseDialog={setShowNewReleaseDialog}
@@ -387,6 +413,11 @@ const router = createBrowserRouter([
         ErrorBoundary: RootErrorBoundary,
       },
       {
+        path: '/invite/:token',
+        Component: AcceptInvite,
+        ErrorBoundary: RootErrorBoundary,
+      },
+      {
         path: '/verify-email',
         Component: VerifyEmail,
         ErrorBoundary: RootErrorBoundary,
@@ -415,6 +446,11 @@ const router = createBrowserRouter([
       {
         path: '/huawei/callback',
         Component: HuaweiCallback,
+        ErrorBoundary: RootErrorBoundary,
+      },
+      {
+        path: '/dexcom/callback',
+        Component: DexcomCallback,
         ErrorBoundary: RootErrorBoundary,
       },
       {
@@ -482,8 +518,23 @@ const router = createBrowserRouter([
             ErrorBoundary: RouteErrorBoundary,
           },
           {
+            // A meal share link; the code is in the fragment.
+            path: 'foods/shared-meal',
+            Component: SharedMealLink,
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
             path: 'exercises',
             Component: ExerciseDatabaseManager,
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
+            path: 'exercises/training-calendar',
+            element: (
+              <PermissionRoute permission="reports">
+                <TrainingCalendar />
+              </PermissionRoute>
+            ),
             ErrorBoundary: RouteErrorBoundary,
           },
           {
@@ -521,10 +572,82 @@ const router = createBrowserRouter([
             ErrorBoundary: RouteErrorBoundary,
           },
           {
+            path: 'injuries',
+            element: (
+              <FeatureRoute feature="injuries">
+                <Injuries />
+              </FeatureRoute>
+            ),
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
+            path: 'injuries/:id',
+            element: (
+              <FeatureRoute feature="injuries">
+                <InjuryDetail />
+              </FeatureRoute>
+            ),
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
             path: 'immunizations',
             element: (
               <FeatureRoute feature="immunizations">
                 <Immunizations />
+              </FeatureRoute>
+            ),
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
+            path: 'social',
+            element: (
+              <FeatureRoute feature="social">
+                <Social />
+              </FeatureRoute>
+            ),
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
+            path: 'social/people',
+            element: (
+              <FeatureRoute feature="social">
+                <Social />
+              </FeatureRoute>
+            ),
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
+            path: 'social/notifications',
+            element: (
+              <FeatureRoute feature="social">
+                <Social />
+              </FeatureRoute>
+            ),
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
+            path: 'social/u/:handle',
+            element: (
+              <FeatureRoute feature="social">
+                <Social />
+              </FeatureRoute>
+            ),
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
+            path: 'social/post/:postId',
+            element: (
+              <FeatureRoute feature="social">
+                <Social />
+              </FeatureRoute>
+            ),
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
+            path: 'achievements',
+            element: (
+              <FeatureRoute feature="achievements">
+                <Achievements />
               </FeatureRoute>
             ),
             ErrorBoundary: RouteErrorBoundary,

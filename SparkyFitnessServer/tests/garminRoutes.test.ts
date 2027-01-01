@@ -6,7 +6,10 @@ import garminRoutes, {
   MFA_ATTEMPT_MAX,
   mfaAttemptLimiter,
 } from '../routes/garminRoutes.js';
-import garminConnectService from '../integrations/garminconnect/garminConnectService.js';
+import garminConnectService, {
+  GarminLinkChangedError,
+  type GarminLinkSession,
+} from '../integrations/garminconnect/garminConnectService.js';
 import garminService from '../services/garminService.js';
 import externalProviderRepository from '../models/externalProviderRepository.js';
 import garminWeightPush from '../integrations/garminconnect/garminWeightPush.js';
@@ -43,17 +46,25 @@ vi.mock('../middleware/checkPermissionMiddleware.js', () => ({
   ),
 }));
 
-vi.mock('../integrations/garminconnect/garminConnectService.js', () => ({
-  default: {
-    garminLogin: vi.fn(),
-    garminResumeLogin: vi.fn(),
-    handleGarminTokens: vi.fn(),
-    syncGarminHealthAndWellness: vi.fn(),
-    fetchGarminActivitiesAndWorkouts: vi.fn(),
-    fetchGarminNutritionDiary: vi.fn(),
-    checkGarminMicroserviceHealth: vi.fn(),
-  },
-}));
+vi.mock('../integrations/garminconnect/garminConnectService.js', async () => {
+  const actual = await vi.importActual<
+    typeof import('../integrations/garminconnect/garminConnectService.js')
+  >('../integrations/garminconnect/garminConnectService.js');
+  return {
+    GarminLinkChangedError: actual.GarminLinkChangedError,
+    default: {
+      pinGarminLinkSession: vi.fn(),
+      garminLogin: vi.fn(),
+      garminResumeLogin: vi.fn(),
+      handleGarminTokens: vi.fn(),
+      connectGarminPersonalApi: vi.fn(),
+      syncGarminHealthAndWellness: vi.fn(),
+      fetchGarminActivitiesAndWorkouts: vi.fn(),
+      fetchGarminNutritionDiary: vi.fn(),
+      checkGarminMicroserviceHealth: vi.fn(),
+    },
+  };
+});
 
 vi.mock('../services/garminWorkoutPushService.js', () => ({
   pushNextRunWorkoutToGarmin: vi.fn(),
@@ -65,7 +76,7 @@ vi.mock('../services/garminWorkoutPushService.js', () => ({
 
 vi.mock('../models/externalProviderRepository.js', () => ({
   default: {
-    getExternalDataProviderByUserIdAndProviderName: vi.fn(),
+    getExternalDataProviderByUserIdAndProviderTypes: vi.fn(),
     updateProviderLastSync: vi.fn(),
   },
 }));
@@ -126,7 +137,7 @@ app.use(express.json());
 app.use('/integrations/garmin', garminRoutes);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 app.use((err: any, _req: any, res: any, _next: any) => {
-  res.status(500).json({ error: err.message });
+  res.status(err.statusCode ?? 500).json({ error: err.message });
 });
 
 beforeEach(() => {
@@ -134,7 +145,7 @@ beforeEach(() => {
   mfaAttemptLimiter.reset();
   permissionState.allow = true;
   (
-    externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
+    externalProviderRepository.getExternalDataProviderByUserIdAndProviderTypes as any
   ).mockResolvedValue({ id: 'provider-1', user_id: 'user-123' });
   (externalProviderRepository.updateProviderLastSync as any).mockResolvedValue(
     true
@@ -190,6 +201,59 @@ describe('POST /integrations/garmin/resume_login', () => {
   });
 });
 
+describe('POST /integrations/garmin/personal/connect', () => {
+  it('connects with the trimmed key', async () => {
+    vi.mocked(garminConnectService.connectGarminPersonalApi).mockResolvedValue({
+      id: 'provider-1',
+      provider_type: 'garmin_personal',
+    } as never);
+
+    const res = await request(app)
+      .post('/integrations/garmin/personal/connect')
+      .send({ api_key: '  the-key  ' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({
+      status: 'success',
+      provider: { id: 'provider-1', provider_type: 'garmin_personal' },
+    });
+    expect(garminConnectService.connectGarminPersonalApi).toHaveBeenCalledWith(
+      'user-123',
+      'the-key'
+    );
+  });
+
+  it.each([
+    {},
+    { api_key: '   ' },
+    { api_key: 42 },
+    { api_key: 'x'.repeat(4097) },
+  ])('refuses a missing or unusable key (%o)', async (body) => {
+    const res = await request(app)
+      .post('/integrations/garmin/personal/connect')
+      .send(body);
+
+    expect(res.statusCode).toBe(400);
+    expect(
+      garminConnectService.connectGarminPersonalApi
+    ).not.toHaveBeenCalled();
+  });
+
+  it('does not answer success when Garmin refuses the key', async () => {
+    vi.mocked(garminConnectService.connectGarminPersonalApi).mockRejectedValue(
+      Object.assign(new Error('Garmin did not accept the key'), {
+        statusCode: 400,
+      })
+    );
+
+    const res = await request(app)
+      .post('/integrations/garmin/personal/connect')
+      .send({ api_key: 'bad-key' });
+
+    expect(res.statusCode).not.toBe(200);
+  });
+});
+
 describe('POST /integrations/garmin/sync date range', () => {
   const body = (b: object) =>
     request(app).post('/integrations/garmin/sync').send(b);
@@ -223,7 +287,8 @@ describe('POST /integrations/garmin/sync', () => {
     expect(res.statusCode).toBe(409);
     expect(res.body).toEqual(SYNC_ALREADY_RUNNING_RESPONSE);
     expect(startProviderSync).toHaveBeenCalledWith(
-      { userId: 'user-123', providerType: 'garmin' },
+      // Claimed by the row, so a Personal API connection is claimed too.
+      { userId: 'user-123', providerId: 'provider-1' },
       expect.any(Function)
     );
     expect(garminService.syncGarminData).not.toHaveBeenCalled();
@@ -309,6 +374,7 @@ describe('POST /integrations/garmin/sync', () => {
 describe('GET /integrations/garmin/status', () => {
   const provider = {
     id: 'provider-1',
+    provider_type: 'garmin',
     updated_at: '2026-06-08T10:00:00.000Z',
     last_sync_at: '2026-06-07T09:00:00.000Z',
     token_expires_at: '2026-06-09T10:00:00.000Z',
@@ -318,7 +384,7 @@ describe('GET /integrations/garmin/status', () => {
     'returns lastSyncAt and serviceReachable=%s for a linked account',
     async (reachable) => {
       (
-        externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
+        externalProviderRepository.getExternalDataProviderByUserIdAndProviderTypes as any
       ).mockResolvedValue(provider);
       vi.mocked(
         garminConnectService.checkGarminMicroserviceHealth
@@ -332,6 +398,8 @@ describe('GET /integrations/garmin/status', () => {
         lastUpdated: provider.updated_at,
         lastSyncAt: provider.last_sync_at,
         tokenExpiresAt: provider.token_expires_at,
+        providerType: 'garmin',
+        keyRefused: false,
         serviceReachable: reachable,
         message: 'Garmin Connect is linked.',
       });
@@ -340,7 +408,7 @@ describe('GET /integrations/garmin/status', () => {
 
   it('returns lastSyncAt null when the account never synced', async () => {
     (
-      externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
+      externalProviderRepository.getExternalDataProviderByUserIdAndProviderTypes as any
     ).mockResolvedValue({ ...provider, last_sync_at: null });
     vi.mocked(
       garminConnectService.checkGarminMicroserviceHealth
@@ -351,9 +419,33 @@ describe('GET /integrations/garmin/status', () => {
     expect(res.body.lastSyncAt).toBeNull();
   });
 
+  it.each([
+    ['2026-06-09T10:00:00.000Z', false],
+    [null, true],
+  ])(
+    'reports a key connection with token expiry %s as keyRefused=%s',
+    async (tokenExpiresAt, keyRefused) => {
+      vi.mocked(
+        externalProviderRepository.getExternalDataProviderByUserIdAndProviderTypes
+      ).mockResolvedValue({
+        ...provider,
+        provider_type: 'garmin_personal',
+        token_expires_at: tokenExpiresAt,
+      } as never);
+      vi.mocked(
+        garminConnectService.checkGarminMicroserviceHealth
+      ).mockResolvedValue(true);
+
+      const res = await request(app).get('/integrations/garmin/status');
+
+      expect(res.body.providerType).toBe('garmin_personal');
+      expect(res.body.keyRefused).toBe(keyRefused);
+    }
+  );
+
   it('does not check the microservice without a linked account', async () => {
     (
-      externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
+      externalProviderRepository.getExternalDataProviderByUserIdAndProviderTypes as any
     ).mockResolvedValue(null);
 
     const res = await request(app).get('/integrations/garmin/status');
@@ -371,7 +463,7 @@ describe('GET /integrations/garmin/status', () => {
 describe('POST /integrations/garmin/push-run-workout', () => {
   it('sends the next run workout and answers with what Garmin stored', async () => {
     (
-      externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
+      externalProviderRepository.getExternalDataProviderByUserIdAndProviderTypes as any
     ).mockResolvedValue({ id: 'provider-1', user_id: 'user-123' });
     const pushed = {
       status: 'pushed' as const,
@@ -398,7 +490,7 @@ describe('POST /integrations/garmin/push-run-workout', () => {
 
   it('passes the treadmill option through and refuses a non-boolean', async () => {
     (
-      externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
+      externalProviderRepository.getExternalDataProviderByUserIdAndProviderTypes as any
     ).mockResolvedValue({ id: 'provider-1', user_id: 'user-123' });
     vi.mocked(pushNextRunWorkoutToGarmin).mockResolvedValue({
       status: 'no_workout',
@@ -426,7 +518,7 @@ describe('POST /integrations/garmin/push-run-workout', () => {
     expect(bad.statusCode).toBe(400);
 
     (
-      externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
+      externalProviderRepository.getExternalDataProviderByUserIdAndProviderTypes as any
     ).mockResolvedValue(null);
     const unlinked = await request(app)
       .post('/integrations/garmin/push-run-workout')
@@ -436,10 +528,19 @@ describe('POST /integrations/garmin/push-run-workout', () => {
 });
 
 describe('POST /integrations/garmin/push-run-week', () => {
-  it('sends the week and passes the treadmill option through', async () => {
-    (
-      externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
-    ).mockResolvedValue({ id: 'provider-1', user_id: 'user-123' });
+  const pinnedSession: GarminLinkSession = {
+    pinned: {
+      providerId: 'provider-1',
+      externalUserId: 'guid-a',
+      storedExternalUserId: 'guid-a',
+      hasVerifiedExternalUserId: true,
+    },
+  };
+
+  it('sends the week and passes the treadmill option and pinned session through', async () => {
+    vi.mocked(garminConnectService.pinGarminLinkSession).mockResolvedValue(
+      pinnedSession
+    );
     vi.mocked(pushRunProgramWeekToGarmin).mockResolvedValue({
       status: 'no_workout',
     });
@@ -451,7 +552,8 @@ describe('POST /integrations/garmin/push-run-week', () => {
       'user-123',
       undefined,
       true,
-      'week'
+      'week',
+      pinnedSession
     );
     await request(app)
       .post('/integrations/garmin/push-run-week')
@@ -461,7 +563,8 @@ describe('POST /integrations/garmin/push-run-week', () => {
       'user-123',
       undefined,
       false,
-      'program'
+      'program',
+      pinnedSession
     );
     await request(app)
       .post('/integrations/garmin/push-run-week')
@@ -473,21 +576,60 @@ describe('POST /integrations/garmin/push-run-week', () => {
       .expect(400);
   });
 
-  it('refuses an unlinked account', async () => {
-    (
-      externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
-    ).mockResolvedValue(null);
+  it('refuses an unlinked account or missing stored tokens', async () => {
+    vi.mocked(garminConnectService.pinGarminLinkSession).mockResolvedValue(
+      null
+    );
     await request(app)
       .post('/integrations/garmin/push-run-week')
       .send({})
       .expect(400);
+  });
+
+  it('returns 409 when the pinned link changes before batch 1 succeeds', async () => {
+    vi.mocked(garminConnectService.pinGarminLinkSession).mockResolvedValue(
+      pinnedSession
+    );
+    vi.mocked(pushRunProgramWeekToGarmin).mockRejectedValue(
+      new GarminLinkChangedError('link_removed')
+    );
+    await request(app)
+      .post('/integrations/garmin/push-run-week')
+      .send({ scope: 'program' })
+      .expect(409);
+  });
+
+  it('returns partial-stop metadata when a multi-batch send stops mid-way', async () => {
+    vi.mocked(garminConnectService.pinGarminLinkSession).mockResolvedValue(
+      pinnedSession
+    );
+    const partialResult = {
+      status: 'pushed' as const,
+      workouts: [
+        {
+          date: '2026-12-06',
+          name: '10K build W1D1',
+          workoutId: 1,
+          replaced: false,
+        },
+      ],
+      partial: true as const,
+      stoppedReason: 'link_removed' as const,
+      remainingWorkouts: 6,
+    };
+    vi.mocked(pushRunProgramWeekToGarmin).mockResolvedValue(partialResult);
+    const res = await request(app)
+      .post('/integrations/garmin/push-run-week')
+      .send({ scope: 'program' })
+      .expect(200);
+    expect(res.body).toEqual(partialResult);
   });
 });
 
 describe('POST /integrations/garmin/push-strength-workout', () => {
   beforeEach(() => {
     (
-      externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
+      externalProviderRepository.getExternalDataProviderByUserIdAndProviderTypes as any
     ).mockResolvedValue({ id: 'provider-1', user_id: 'user-123' });
   });
 
@@ -531,10 +673,19 @@ describe('POST /integrations/garmin/push-strength-workout', () => {
 });
 
 describe('POST /integrations/garmin/push-strength-plan', () => {
+  const pinnedSession: GarminLinkSession = {
+    pinned: {
+      providerId: 'provider-1',
+      externalUserId: 'guid-a',
+      storedExternalUserId: 'guid-a',
+      hasVerifiedExternalUserId: true,
+    },
+  };
+
   beforeEach(() => {
-    (
-      externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
-    ).mockResolvedValue({ id: 'provider-1', user_id: 'user-123' });
+    vi.mocked(garminConnectService.pinGarminLinkSession).mockResolvedValue(
+      pinnedSession
+    );
   });
   const send = (body: object) =>
     request(app).post('/integrations/garmin/push-strength-plan').send(body);
@@ -554,13 +705,15 @@ describe('POST /integrations/garmin/push-strength-plan', () => {
     expect(pushWorkoutPlanToGarmin).toHaveBeenCalledWith(
       'user-123',
       undefined,
-      undefined
+      undefined,
+      pinnedSession
     );
     await send({ plan_id: '7', weeks: 8 });
     expect(pushWorkoutPlanToGarmin).toHaveBeenLastCalledWith(
       'user-123',
       '7',
-      8
+      8,
+      pinnedSession
     );
   });
 
@@ -579,10 +732,42 @@ describe('POST /integrations/garmin/push-strength-plan', () => {
   });
 
   it('says so when Garmin is not linked', async () => {
-    (
-      externalProviderRepository.getExternalDataProviderByUserIdAndProviderName as any
-    ).mockResolvedValue(null);
+    vi.mocked(garminConnectService.pinGarminLinkSession).mockResolvedValue(
+      null
+    );
     expect((await send({})).statusCode).toBe(400);
+  });
+
+  it('returns 409 when the pinned link changes before batch 1 succeeds', async () => {
+    vi.mocked(pushWorkoutPlanToGarmin).mockRejectedValue(
+      new GarminLinkChangedError('link_changed')
+    );
+    expect((await send({})).statusCode).toBe(409);
+  });
+
+  it('returns partial-stop metadata when a multi-batch plan push stops mid-way', async () => {
+    const partialResult = {
+      status: 'pushed' as const,
+      from: '2026-12-07',
+      to: '2026-12-28',
+      workouts: [
+        {
+          name: 'Lower A',
+          workoutId: 10,
+          days: 4,
+          replaced: false,
+          unmatched: [],
+        },
+      ],
+      skipped: [],
+      partial: true as const,
+      stoppedReason: 'link_changed' as const,
+      remainingWorkouts: 5,
+    };
+    vi.mocked(pushWorkoutPlanToGarmin).mockResolvedValue(partialResult);
+    const res = await send({ plan_id: '9', weeks: 4 });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual(partialResult);
   });
 });
 

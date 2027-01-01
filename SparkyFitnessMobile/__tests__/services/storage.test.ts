@@ -1,11 +1,17 @@
+import {
+  IMPORT_DESTINATION,
+  IMPORT_UPGRADE,
+} from '../../src/services/shared/importDestination';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import {
   saveServerConfig,
   getActiveServerConfig,
+  getActiveServerConfigId,
   getAllServerConfigs,
   setActiveServerConfig,
   deleteServerConfig,
+  versionWarningStorageKey,
   saveTimeRange,
   loadTimeRange,
   saveLastSyncedTime,
@@ -45,6 +51,22 @@ describe('storage', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('invalidates imports before an offline round trip and keeps device choices', async () => {
+    await AsyncStorage.setItem('activeServerConfigId', 'a');
+    await AsyncStorage.setItem(IMPORT_UPGRADE, 'claimed-by-a');
+    await AsyncStorage.setItem(IMPORT_DESTINATION, 'wb:a:');
+    await AsyncStorage.setItem('@HealthKit:syncWeightEnabled', 'true');
+    await setActiveServerConfig('a');
+    expect(await AsyncStorage.getItem(IMPORT_DESTINATION)).toBe('wb:a:');
+    await setActiveServerConfig('b');
+    await setActiveServerConfig('a');
+    expect(await AsyncStorage.getItem(IMPORT_DESTINATION)).toBeNull();
+    expect(await AsyncStorage.getItem(IMPORT_UPGRADE)).toBe('claimed-by-a');
+    expect(await AsyncStorage.getItem('@HealthKit:syncWeightEnabled')).toBe(
+      'true'
+    );
   });
 
   describe('saveServerConfig', () => {
@@ -496,6 +518,25 @@ describe('storage', () => {
       expect(configs).toEqual([config2]);
     });
 
+    test('clears only the deleted server’s version warning dismissal', async () => {
+      for (const config of [config1, config2]) {
+        await saveServerConfig(config);
+        await AsyncStorage.setItem(
+          versionWarningStorageKey(config.id),
+          config.url
+        );
+      }
+
+      await deleteServerConfig(config1.id);
+
+      expect(
+        await AsyncStorage.getItem(versionWarningStorageKey(config1.id))
+      ).toBeNull();
+      expect(
+        await AsyncStorage.getItem(versionWarningStorageKey(config2.id))
+      ).toBe(config2.url);
+    });
+
     test('removes apiKey from SecureStore', async () => {
       await saveServerConfig(config1);
 
@@ -612,10 +653,10 @@ describe('storage', () => {
       const mockDate = new Date('2024-06-15T12:30:00.000Z');
       jest.spyOn(global, 'Date').mockImplementation(() => mockDate);
 
-      await saveLastSyncedTime();
+      await saveLastSyncedTime('wb:one:');
 
       jest.restoreAllMocks();
-      const result = await loadLastSyncedTime();
+      const result = await loadLastSyncedTime('wb:one:');
       expect(result).toBe('2024-06-15T12:30:00.000Z');
     });
 
@@ -623,7 +664,7 @@ describe('storage', () => {
       const mockDate = new Date('2024-06-15T12:30:00.000Z');
       jest.spyOn(global, 'Date').mockImplementation(() => mockDate);
 
-      const result = await saveLastSyncedTime();
+      const result = await saveLastSyncedTime('wb:one:');
 
       expect(result).toBe('2024-06-15T12:30:00.000Z');
     });
@@ -633,38 +674,45 @@ describe('storage', () => {
         .spyOn(AsyncStorage, 'setItem')
         .mockRejectedValueOnce(new Error('Storage error'));
 
-      const result = await saveLastSyncedTime();
+      const result = await saveLastSyncedTime('wb:one:');
 
       expect(result).toBeNull();
     });
   });
 
   describe('loadLastSyncedTime', () => {
+    test('does not inherit a different profile or legacy cursor', async () => {
+      await AsyncStorage.setItem('lastSyncedTime', new Date().toISOString());
+      await saveLastSyncedTime('wb:one:');
+      expect(await loadLastSyncedTime('wb:two:')).toBeNull();
+      await AsyncStorage.setItem('healthWaterSyncToken_ios', 'legacy');
+      expect(await loadHealthWaterSyncToken('ios', 'wb:two:')).toBeNull();
+    });
     test('returns saved timestamp', async () => {
       const mockDate = new Date('2024-06-15T12:30:00.000Z');
       jest.spyOn(global, 'Date').mockImplementation(() => mockDate);
-      await saveLastSyncedTime();
+      await saveLastSyncedTime('wb:one:');
       jest.restoreAllMocks();
 
-      const result = await loadLastSyncedTime();
+      const result = await loadLastSyncedTime('wb:one:');
 
       expect(result).toBe('2024-06-15T12:30:00.000Z');
     });
 
     test('returns null when no value exists', async () => {
-      const result = await loadLastSyncedTime();
+      const result = await loadLastSyncedTime('wb:one:');
 
       expect(result).toBeNull();
     });
 
-    test("returns null on storage error (doesn't throw)", async () => {
+    test("returns undefined on storage error (doesn't throw)", async () => {
       jest
         .spyOn(AsyncStorage, 'getItem')
         .mockRejectedValueOnce(new Error('Storage error'));
 
-      const result = await loadLastSyncedTime();
+      const result = await loadLastSyncedTime('wb:one:');
 
-      expect(result).toBeNull();
+      expect(result).toBeUndefined();
     });
   });
 
@@ -799,6 +847,31 @@ describe('storage', () => {
       apiKey: 'key-b',
     };
 
+    test('does not cache a lookup begun mid-switch that finishes after activation', async () => {
+      await saveServerConfig(configA);
+      await saveServerConfig(configB);
+      await setActiveServerConfig(configA.id);
+      clearServerConfigCache();
+      let release!: (s: string) => void;
+      const gate = new Promise<string>((resolve) => {
+        release = resolve;
+      });
+      jest.mocked(SecureStore.getItemAsync).mockReturnValueOnce(gate);
+      const switching = setActiveServerConfig(configB.id);
+      expect(hasActiveServerConfigTransition()).toBe(true);
+      const overlapping = getActiveServerConfig();
+      await switching;
+      expect(await AsyncStorage.getItem('activeServerConfigId')).toBe(
+        configB.id
+      );
+      release('key-a');
+      expect((await overlapping)?.id).toBe(configA.id);
+
+      expect([
+        await getActiveServerConfigId(),
+        (await getActiveServerConfig())?.id,
+      ]).toEqual(['b', 'b']);
+    });
     test('returns cached value without hitting storage again', async () => {
       await saveServerConfig(configA);
 
@@ -1029,27 +1102,24 @@ describe('storage', () => {
     test('a save still notifies when making it the active server fails', async () => {
       const onChanged = jest.fn();
       setOnServerConfigsChanged(onChanged);
-      // Save writes the cleanup marker, the server list, then the active server
-      // id: let the first two through and fail only the active-server write.
-      const realSetItem = jest
-        .mocked(AsyncStorage.setItem)
-        .getMockImplementation()!;
-      jest
-        .spyOn(AsyncStorage, 'setItem')
-        .mockImplementationOnce((key: string, value: string) =>
-          realSetItem(key, value)
-        )
-        .mockImplementationOnce((key: string, value: string) =>
-          realSetItem(key, value)
-        )
-        .mockImplementationOnce(() => Promise.reject(new Error('disk full')));
-
-      await expect(saveServerConfig(config)).rejects.toThrow('disk full');
-
+      // Target the active-server write regardless of preceding migration markers.
+      const setItem = jest.mocked(AsyncStorage.setItem);
+      const original = setItem.getMockImplementation()!;
+      setItem.mockImplementation((key, value) =>
+        key === 'activeServerConfigId'
+          ? Promise.reject(new Error('disk full'))
+          : original(key, value)
+      );
+      try {
+        await expect(saveServerConfig(config)).rejects.toThrow('disk full');
+      } finally {
+        setItem.mockImplementation(original);
+      }
       expect(onChanged).toHaveBeenCalledTimes(1);
     });
 
     test('marks coach notification cleanup pending before persisting credentials or active server changes', async () => {
+      await AsyncStorage.setItem(IMPORT_UPGRADE, 'done');
       jest
         .spyOn(AsyncStorage, 'setItem')
         .mockRejectedValueOnce(new Error('disk full'));

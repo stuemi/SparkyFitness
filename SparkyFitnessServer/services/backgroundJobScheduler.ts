@@ -1,4 +1,5 @@
 import { runCoachCheckins } from './coachCheckinService.js';
+import { purgeOldAccountEvents } from './accountEventService.js';
 import { scheduleJob } from './scheduledJobs.js';
 import { scheduleBackupsOnStartup } from './backupScheduler.js';
 import { scheduleOpenFoodFactsAutoSyncOnStartup } from './openFoodFactsAutoSyncScheduler.js';
@@ -11,6 +12,8 @@ import { scheduleDemoMidnightReset } from './demoSeedService.js';
 import { log } from '../config/logging.js';
 import { scheduledJobsDisabled } from '../utils/scheduledJobs.js';
 import { backfillSleepScores } from '../models/sleepScoreRepository.js';
+import { backfillActivityMapLines } from './activityMapService.js';
+import { runRecoveryV4MorningJob } from './recoveryV4MorningJob.js';
 import { isShuttingDown } from '../utils/shutdownHooks.js';
 import { runNightlyWeightPush } from '../integrations/garminconnect/garminWeightPush.js';
 import { runScheduledWaterPush } from '../integrations/garminconnect/garminWaterPush.js';
@@ -20,6 +23,10 @@ import {
   nightlyCatchUp,
   processScoreQueue,
 } from './challengeService.js';
+import { processXpQueue, queueRecentDays } from './achievementService.js';
+import { refreshAwardEvents } from './awardEventService.js';
+import { sweepOrphanPhotos } from './social/photoService.js';
+import { cleanupExpired as cleanupExpiredMealShares } from './mealShareService.js';
 
 // Backup scheduling is handled by services/backupScheduler.ts
 // Session cleanup scheduling
@@ -43,8 +50,30 @@ const scheduleSessionCleanup = async () => {
       log('error', '[CRON] Passkey ticket cleanup failed:', error);
     }
   });
+  // Photo folders left behind when removing a deleted post's files failed.
+  scheduleJob('social-photo-sweep', '40 3 * * *', async () => {
+    try {
+      await sweepOrphanPhotos();
+    } catch (error) {
+      log('error', '[CRON] Social photo sweep failed:', error);
+    }
+  });
   // Lab report scan results are medical data held only briefly after they are
   // read; sweep those and any that were never collected.
+  scheduleJob('account-history-cleanup', '30 3 * * *', async () => {
+    try {
+      await purgeOldAccountEvents();
+    } catch (error) {
+      log('error', '[CRON] Account history cleanup failed:', error);
+    }
+  });
+  scheduleJob('meal-share-cleanup', '50 3 * * *', async () => {
+    try {
+      await cleanupExpiredMealShares();
+    } catch (error) {
+      log('error', '[CRON] Meal share cleanup failed:', error);
+    }
+  });
   scheduleJob('lab-scan-job-cleanup', '*/15 * * * *', async () => {
     try {
       await deleteExpiredJobs();
@@ -88,6 +117,31 @@ const scheduleChallengeJobs = () => {
   });
 };
 
+// Achievements: score changed days every minute, and the last days again each
+// night for late syncs, days that rolled over and weeks that ended.
+const scheduleAchievementJobs = () => {
+  scheduleJob(
+    'achievement-score-queue',
+    '* * * * *',
+    async () => {
+      try {
+        await refreshAwardEvents();
+        await processXpQueue();
+      } catch (error) {
+        log('error', '[CRON] Achievement scoring failed:', error);
+      }
+    },
+    { noOverlap: true }
+  );
+  scheduleJob('achievement-catch-up', '50 2 * * *', async () => {
+    try {
+      await queueRecentDays();
+    } catch (error) {
+      log('error', '[CRON] Achievement catch-up failed:', error);
+    }
+  });
+};
+
 // Sparky's sleep score (#3776): scores stored nights that have none yet, in
 // batches, until every person's history is done. Each batch only picks nights
 // with no score, so it is safe to run twice and resumes where it stopped.
@@ -105,6 +159,29 @@ const scheduleSleepScoreBackfill = () => {
         }
       } catch (error) {
         log('error', '[CRON] Sleep score backfill failed:', error);
+      }
+    },
+    { noOverlap: true }
+  );
+};
+
+// Activity map: works out the thinned line of every stored GPS track that has
+// none or an outdated one, newest first. Safe to run twice; it resumes where it
+// stopped.
+const MAX_ACTIVITY_MAP_BATCHES_PER_TICK = 20;
+const scheduleActivityMapBackfill = () => {
+  scheduleJob(
+    'activity-map-backfill',
+    '5-59/10 * * * *',
+    async () => {
+      try {
+        for (let i = 0; i < MAX_ACTIVITY_MAP_BATCHES_PER_TICK; i += 1) {
+          if (isShuttingDown()) break;
+          const filled = await backfillActivityMapLines();
+          if (filled === 0) break;
+        }
+      } catch (error) {
+        log('error', '[CRON] Activity map backfill failed:', error);
       }
     },
     { noOverlap: true }
@@ -142,7 +219,12 @@ export async function scheduleBackgroundJobs(): Promise<void> {
   });
   scheduleDemoMidnightReset();
   scheduleChallengeJobs();
+  scheduleAchievementJobs();
   scheduleSleepScoreBackfill();
+  scheduleActivityMapBackfill();
+  scheduleJob('recovery-v4-morning', '*/5 * * * *', runRecoveryV4MorningJob, {
+    noOverlap: true,
+  });
   // AI coaches (#2013): each person's check-in times are checked every
   // minute; a slot is claimed once, so it runs on one instance.
   scheduleJob(

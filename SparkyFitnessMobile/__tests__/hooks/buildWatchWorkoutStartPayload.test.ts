@@ -1,6 +1,8 @@
 import { act } from '@testing-library/react-native';
 import type { PresetSessionResponse } from '@workspace/shared';
 import { buildWatchWorkoutStartPayload } from '../../src/hooks/useStartLiveWorkout';
+import { queryClient } from '../../src/hooks/queryClient';
+import { featureChoicesQueryKey } from '../../src/hooks/queryKeys';
 import {
   __resetActiveWorkoutStoreForTests,
   useActiveWorkoutStore,
@@ -89,6 +91,28 @@ describe('buildWatchWorkoutStartPayload set kinds', () => {
     expect(sets.map((s) => s.restSeconds)).toEqual([90, 0, 90]);
   });
 
+  it('takes no rest between the parts of a split clock workout', () => {
+    const session = sessionWith('weight_reps', { rest_time: 90 });
+    act(() => {
+      useActiveWorkoutStore.getState().startWorkout(session);
+      useActiveWorkoutStore.setState({
+        workoutFormat: 'for_time',
+        splitClockEnabled: true,
+      });
+    });
+    const payload = buildWatchWorkoutStartPayload(
+      session,
+      ((_key: string, opts?: { defaultValue?: string }) =>
+        opts?.defaultValue ?? '') as never,
+      Date.now()
+    );
+    expect(payload.splitClock).toBe(true);
+    expect(payload.exercises[0].sets[0]).toMatchObject({
+      restSeconds: 0,
+      restAfterSeconds: 0,
+    });
+  });
+
   it('marks a carry and sends its distance in km', () => {
     const set = firstSet(
       sessionWith('weight_distance', { weight: 40, distance: 0.03 })
@@ -149,5 +173,37 @@ describe('buildWatchWorkoutStartPayload set kinds', () => {
     expect(Number.isFinite(set.restAfterSeconds)).toBe(true);
     expect(payload.timeCapSeconds).toBeNull();
     expect(payload.startedAt).toBeNull();
+  });
+});
+
+describe('buildWatchWorkoutStartPayload rep counting', () => {
+  const build = (name: string) => {
+    const session = sessionWith('weight_reps', {});
+    (session.exercises[0] as any).exercise_snapshot.name = name;
+    act(() => {
+      useActiveWorkoutStore.getState().startWorkout(session);
+    });
+    return buildWatchWorkoutStartPayload(
+      session,
+      ((key: string) => key) as never,
+      Date.now()
+    ).exercises[0];
+  };
+
+  beforeEach(() => {
+    __resetActiveWorkoutStoreForTests();
+    queryClient.clear();
+  });
+
+  it('says nothing while the feature is off', () => {
+    expect(build('Dumbbell Curl')).not.toHaveProperty('countReps');
+  });
+
+  it('asks the watch to count only moves where the wrist moves', () => {
+    queryClient.setQueryData(featureChoicesQueryKey, {
+      feature_choices: { mobile: { repCounting: true } },
+    });
+    expect(build('Dumbbell Curl').countReps).toBe(true);
+    expect(build('Leg Press')).not.toHaveProperty('countReps');
   });
 });

@@ -105,9 +105,11 @@ export function useWorkoutPresetForm({
               exercise,
               category: exercise.category ?? '',
               modality,
-              // The machine belonged to the replaced exercise (#3990).
+              distance_unit: exercise.distance_unit ?? null,
+              // The equipment belonged to the replaced exercise (#3990).
               machine_id: null,
               machine: null,
+              equipment_brand: null,
               sets: modalityChanged
                 ? [
                     {
@@ -131,6 +133,7 @@ export function useWorkoutPresetForm({
           ],
           category: exercise.category ?? '',
           modality,
+          distance_unit: exercise.distance_unit ?? null,
         };
         setExercises((prev) => [...prev, newExercise]);
       }

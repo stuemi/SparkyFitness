@@ -1,7 +1,10 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
 import { render, fireEvent } from '@testing-library/react-native';
-import type { ExerciseEntryResponse } from '@workspace/shared';
+import type {
+  ExerciseEntryResponse,
+  GymMachineResponse,
+} from '@workspace/shared';
 import ActiveWorkoutExerciseCard from '../../src/components/ActiveWorkoutExerciseCard';
 
 const mockSetVariationsEnabled = jest.fn();
@@ -118,6 +121,15 @@ jest.mock('../../src/components/ActiveWorkoutSetDetail', () => {
     default: ({ set }: any) => <View testID={`set-detail-${set.id}`} />,
   };
 });
+
+// Saved bars come from the plate inventory query; these tests have no
+// QueryClient and no named bars.
+jest.mock('../../src/hooks/usePlateInventory', () => ({
+  ...jest.requireActual('../../src/hooks/usePlateInventory'),
+  useSavedBars: () => undefined,
+  useUsesPlates: (equipment: readonly string[] | null | undefined) =>
+    jest.requireActual('@workspace/shared').usesBarbell(equipment),
+}));
 
 // Body weight only matters to bodyweight exercises; the card must not need a
 // QueryClient for it in these tests.
@@ -396,7 +408,7 @@ describe('ActiveWorkoutExerciseCard', () => {
         exercise: withModality('duration_distance'),
       });
       expect(utils.queryByText('Sec')).toBeNull();
-      expect(utils.getByText('Duration (min)')).toBeTruthy();
+      expect(utils.getByText('Duration (m:ss)')).toBeTruthy();
       expect(utils.getByText('Distance (km)')).toBeTruthy();
       expect(utils.queryByLabelText('Add set to Bench Press')).toBeNull();
     });
@@ -418,7 +430,7 @@ describe('ActiveWorkoutExerciseCard', () => {
         },
       });
       expect(utils.getByText('Sec')).toBeTruthy();
-      expect(utils.queryByText('Duration (min)')).toBeNull();
+      expect(utils.queryByText('Duration (m:ss)')).toBeNull();
       expect(utils.queryByText('Km')).toBeNull();
     });
 
@@ -480,14 +492,14 @@ describe('ActiveWorkoutExerciseCard', () => {
         cardioFormEnabled: false,
       });
       expect(utils.getByText('Sec')).toBeTruthy();
-      expect(utils.queryByText('Duration (min)')).toBeNull();
+      expect(utils.queryByText('Duration (m:ss)')).toBeNull();
     });
 
     it('derives from the snapshot category when modality is absent (old server)', () => {
       const utils = renderCard(true, {
         exercise: withModality(null, 'Cardio'),
       });
-      expect(utils.getByText('Duration (min)')).toBeTruthy();
+      expect(utils.getByText('Duration (m:ss)')).toBeTruthy();
     });
 
     it('reports cardio form focus through onActivateSet with translated keys', () => {
@@ -498,7 +510,7 @@ describe('ActiveWorkoutExerciseCard', () => {
         setRenderKeys: { '101': 'rk-101' },
       });
       fireEvent(
-        utils.getByLabelText('Duration in minutes for Bench Press'),
+        utils.getByLabelText('Duration in minutes and seconds for Bench Press'),
         'focus'
       );
       expect(onActivateSet).toHaveBeenCalledWith('rk-101', 'duration');
@@ -702,6 +714,31 @@ describe('ActiveWorkoutExerciseCard', () => {
       // accessible name.
       fireEvent.press(getByLabelText('Rest 1:30'));
       expect(callbacks.onPressRestChip).not.toHaveBeenCalled();
+    });
+
+    it('shows the measured rests next to the planned rest (#2840)', () => {
+      const { getByText, getByLabelText } = renderCard(true, {
+        mode: 'view',
+        measuredRests: [185, 130],
+      });
+      expect(getByText('Rest 1:30 · actual 2:10-3:05')).toBeTruthy();
+      expect(getByLabelText('Rest 1:30 · actual 2:10-3:05')).toBeTruthy();
+    });
+
+    it('shows one measured rest without a range, 0 included (#2840)', () => {
+      const { getByText } = renderCard(true, {
+        mode: 'view',
+        measuredRests: [0],
+      });
+      expect(getByText('Rest 1:30 · actual 0s')).toBeTruthy();
+    });
+
+    it('keeps the planned rest alone without a measured one (#2840)', () => {
+      const { getByText } = renderCard(true, {
+        mode: 'view',
+        measuredRests: [],
+      });
+      expect(getByText('Rest 1:30')).toBeTruthy();
     });
 
     it('hides the rest chip entirely with showRestChip={false}', () => {
@@ -1180,6 +1217,73 @@ describe('ActiveWorkoutExerciseCard', () => {
       fireEvent.changeText(getByLabelText('Rep step / session'), '');
       expect(onUpdateProgression).toHaveBeenLastCalledWith('ex-uuid-1', {
         repStep: null,
+      });
+    });
+
+    describe('equipment', () => {
+      const rack = {
+        id: 'rack-1',
+        kind: 'fixed_weight' as const,
+        name: 'Dumbbells rack 1',
+        label: null,
+        brand: null,
+        notes: null,
+        plate_loaded: false,
+        base_weight_kg: null,
+        weight_horns: 2,
+        weight_stack: {
+          unit: 'kg' as const,
+          ranges: [{ from: 7.5, step: 2.5, to: 50 }],
+          add_ons: [],
+        },
+      };
+
+      it('replaces own text with the fixed weights picked, weights included', () => {
+        const onUpdateProgression = jest.fn();
+        const { getByLabelText } = renderCard(true, {
+          mode: 'edit',
+          onUpdateProgression,
+          exercise: { ...makeExercise(), equipment_brand: 'Red band' },
+          machines: [rack as unknown as GymMachineResponse],
+        });
+        fireEvent.press(getByLabelText('Dumbbells rack 1'));
+        expect(onUpdateProgression).toHaveBeenCalledWith('ex-uuid-1', {
+          equipmentBrand: null,
+          machineId: 'rack-1',
+          machine: rack,
+        });
+      });
+
+      it('replaces a machine with typed text', () => {
+        const onUpdateProgression = jest.fn();
+        const { getByLabelText } = renderCard(true, {
+          mode: 'edit',
+          onUpdateProgression,
+          exercise: { ...makeExercise(), machine_id: 'rack-1', machine: rack },
+          machines: [rack as unknown as GymMachineResponse],
+        });
+        fireEvent.changeText(
+          getByLabelText('Search or type your own'),
+          'Red band'
+        );
+        fireEvent.press(getByLabelText('Use "Red band"'));
+        expect(onUpdateProgression).toHaveBeenCalledWith('ex-uuid-1', {
+          equipmentBrand: 'Red band',
+          machineId: null,
+          machine: null,
+        });
+      });
+
+      it('names the linked entry while the list is still loading', () => {
+        const { queryByText, getByLabelText } = renderCard(true, {
+          mode: 'edit',
+          onUpdateProgression: jest.fn(),
+          exercise: { ...makeExercise(), machine_id: 'rack-1', machine: rack },
+        });
+        expect(queryByText('Select an option')).toBeNull();
+        expect(
+          getByLabelText('Dumbbells rack 1').props.accessibilityState
+        ).toMatchObject({ selected: true });
       });
     });
 

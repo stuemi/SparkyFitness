@@ -54,6 +54,7 @@ import {
   useDailyProgressInvalidation,
 } from '@/hooks/useInvalidateKeys';
 import { useAuth } from '@/hooks/useAuth';
+import { useChildAccounts } from '@/hooks/Account/useAccount';
 import { useProfileQuery } from '@/hooks/Settings/useProfile';
 import {
   useCalculatedBMR,
@@ -118,9 +119,11 @@ import {
 } from '@workspace/shared';
 import { ExerciseMacroSplitSettings } from '@/components/ExerciseMacroSplitSettings';
 import { BreastfeedingSettings } from '@/components/BreastfeedingSettings';
+import { WorkoutRefuelSettings } from './WorkoutRefuelSettings';
 import { parseExerciseMacroSplit } from '@/utils/exerciseMacroSplit';
 import { useActiveUser } from '@/contexts/ActiveUserContext';
 import { CalorieCyclingSettings } from '@/components/CalorieCyclingSettings';
+import { WeeklyCalorieBudgetSettings } from '@/components/WeeklyCalorieBudgetSettings';
 import { isCalorieCyclingPatternUseful } from '@/utils/calorieCycling';
 import { useWeeklyGoalPlans } from '@/hooks/Goals/useGoals';
 
@@ -197,6 +200,8 @@ const CYCLING_WEEKDAYS = [
 
 const CalculationSettings = () => {
   const { t, i18n } = useTranslation();
+  // The server keeps the standard floor for a child account.
+  const isChild = useChildAccounts().data?.isChild === true;
   const invalidateDiary = useDiaryInvalidation();
   const {
     energyUnit,
@@ -227,9 +232,13 @@ const CalculationSettings = () => {
     calorieSafetyFloorValue: contextCalorieSafetyFloorValue,
     calorieCyclingMode: contextCalorieCyclingMode,
     calorieCyclingOffsets: contextCalorieCyclingOffsets,
+    weeklyCalorieBudgetEnabled: contextWeeklyCalorieBudgetEnabled,
+    weeklyCalorieBudgetMaxShiftPercent:
+      contextWeeklyCalorieBudgetMaxShiftPercent,
     exerciseMacroSplitMode: contextExerciseMacroSplitMode,
     exerciseMacroSplit: contextExerciseMacroSplit,
     calorieBurnDedupMode: contextCalorieBurnDedupMode,
+    workoutRefuelPercentage: contextWorkoutRefuelPercentage,
     breastfeedingMode: contextBreastfeedingMode,
     breastfeedingBabyBirthDate: contextBreastfeedingBabyBirthDate,
     breastfeedingKcalOverride: contextBreastfeedingKcalOverride,
@@ -276,6 +285,12 @@ const CalculationSettings = () => {
     useState<CalorieBurnDedupMode>(savedCalorieBurnDedupMode);
   useOnChange([savedCalorieBurnDedupMode], () => {
     setCalorieBurnDedupMode(savedCalorieBurnDedupMode);
+  });
+  const savedWorkoutRefuel = contextWorkoutRefuelPercentage ?? 0;
+  const [workoutRefuelPercentage, setWorkoutRefuelPercentage] =
+    useState(savedWorkoutRefuel);
+  useOnChange([savedWorkoutRefuel], () => {
+    setWorkoutRefuelPercentage(savedWorkoutRefuel);
   });
   const [exerciseSplitInputs, setExerciseSplitInputs] = useState<string[]>(
     savedSplit.map(String)
@@ -361,6 +376,22 @@ const CalculationSettings = () => {
       offsets: [...savedCalorieCyclingOffsets],
     });
   });
+  const [weeklyBudget, setWeeklyBudget] = useState({
+    enabled: contextWeeklyCalorieBudgetEnabled,
+    maxShiftPercent: contextWeeklyCalorieBudgetMaxShiftPercent,
+  });
+  useOnChange(
+    [
+      contextWeeklyCalorieBudgetEnabled,
+      contextWeeklyCalorieBudgetMaxShiftPercent,
+    ],
+    () => {
+      setWeeklyBudget({
+        enabled: contextWeeklyCalorieBudgetEnabled,
+        maxShiftPercent: contextWeeklyCalorieBudgetMaxShiftPercent,
+      });
+    }
+  );
   // The weekday the cycling chart and the Live Preview show; today until a
   // day is picked on the chart.
   const [pickedCyclingDay, setPickedCyclingDay] = useState<number | null>(null);
@@ -589,8 +620,11 @@ const CalculationSettings = () => {
         calorieSafetyFloorValue,
         calorieCyclingMode: calorieCycling.mode,
         calorieCyclingOffsets: calorieCycling.offsets,
+        weeklyCalorieBudgetEnabled: weeklyBudget.enabled,
+        weeklyCalorieBudgetMaxShiftPercent: weeklyBudget.maxShiftPercent,
         exerciseMacroSplitMode,
         calorieBurnDedupMode,
+        workoutRefuelPercentage,
         // An unfinished split is not sent: it cannot apply while it is off.
         ...(isValidExerciseMacroSplit(exerciseSplit)
           ? { exerciseMacroSplit: exerciseSplit }
@@ -1268,7 +1302,7 @@ const CalculationSettings = () => {
       </div>
 
       {/* Calorie Goal Adjustment mode */}
-      <div className="pt-4 border-t">
+      <div id="calorie-goal-adjustment" className="pt-4 border-t">
         <Label className="text-base font-semibold mb-2 block">
           {t(
             'settings.calorieGoalAdjustment.title',
@@ -1867,6 +1901,22 @@ const CalculationSettings = () => {
           />
         )}
 
+        <WorkoutRefuelSettings
+          rules={{
+            calorie_goal_adjustment_mode: calorieGoalAdjustmentMode,
+            goal_mode_calculation_method: goalModeCalculationMethod,
+            adaptive_activity_separate: adaptiveActivitySeparate,
+            calorie_cycling_mode: calorieCycling.mode,
+            calorie_cycling_offsets: calorieCycling.offsets,
+          }}
+          percentage={workoutRefuelPercentage}
+          onChange={setWorkoutRefuelPercentage}
+          weightUnit={weightUnit}
+          formatEnergy={(kcal) =>
+            `${Math.round(convertEnergy(kcal, 'kcal', energyUnit))} ${getEnergyUnitString(energyUnit)}`
+          }
+        />
+
         <div className="mb-4 rounded-lg border p-3 space-y-2">
           <Label htmlFor="calorie-burn-dedup-mode">
             {t(
@@ -2090,6 +2140,7 @@ const CalculationSettings = () => {
                     )}
               </Label>
               <Select
+                disabled={isChild}
                 value={calorieSafetyFloorMode}
                 onValueChange={(value: CalorieSafetyFloorMode) =>
                   setCalorieSafetyFloorMode(value)
@@ -2113,6 +2164,14 @@ const CalculationSettings = () => {
                   </SelectItem>
                 </SelectContent>
               </Select>
+              {isChild && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t(
+                    'settings.goalMode.safetyFloorChild',
+                    'Child accounts always keep the standard safety floor.'
+                  )}
+                </p>
+              )}
             </div>
 
             {calorieSafetyFloorMode === 'custom' && (
@@ -2201,6 +2260,11 @@ const CalculationSettings = () => {
           energyUnitString={getEnergyUnitString(energyUnit)}
         />
 
+        <WeeklyCalorieBudgetSettings
+          enabled={weeklyBudget.enabled}
+          maxShiftPercent={weeklyBudget.maxShiftPercent}
+          onChange={setWeeklyBudget}
+        />
         {!isActingOnBehalf && (
           <BreastfeedingSettings
             mode={breastfeedingMode}

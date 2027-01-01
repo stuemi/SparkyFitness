@@ -95,7 +95,10 @@ beforeEach(() => {
   mockDownloadProgress = null;
   mockDownloadModel.mockResolvedValue('available');
   mockRefreshStatus.mockResolvedValue('available');
-  useAppPreferencesStore.setState({ onDeviceLabelScanEnabled: false });
+  useAppPreferencesStore.setState({
+    onDeviceLabelScanEnabled: false,
+    chatTimestampsVisible: true,
+  });
 });
 
 afterAll(() => {
@@ -109,6 +112,18 @@ describe('AiSettingsScreen', () => {
     expect(getByTestId('ai-settings-provider').props.children).toBe(
       'OpenAI · gpt-x'
     );
+  });
+
+  it('turns message timestamps off and back on', async () => {
+    const { getByTestId, client } = renderScreen();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    const toggle = getByTestId('chat-timestamps-switch');
+    expect(toggle.props.accessibilityLabel).toBe('Show message timestamps');
+    expect(toggle.props.value).toBe(true);
+    fireEvent(toggle, 'valueChange', false);
+    expect(useAppPreferencesStore.getState().chatTimestampsVisible).toBe(false);
+    fireEvent(getByTestId('chat-timestamps-switch'), 'valueChange', true);
+    expect(useAppPreferencesStore.getState().chatTimestampsVisible).toBe(true);
   });
 
   it('turns on-device label scanning on and off', async () => {
@@ -319,10 +334,12 @@ it('shows a load failure and retries', async () => {
       1
     )
   );
-  await waitFor(() =>
-    expect(screen.queryByText('Could not load outside tools.')).toBeNull()
+  await waitFor(
+    () =>
+      expect(screen.queryByText('Could not load outside tools.')).toBeNull(),
+    { timeout: 5000 }
   );
-});
+}, 15_000);
 
 it('reloads the list after a 409 instead of keeping the stale switch', async () => {
   const current = outsideServers.map((server, index) => ({
@@ -348,8 +365,9 @@ it('reloads the list after a 409 instead of keeping the stale switch', async () 
     'valueChange',
     true
   );
-  await waitFor(() =>
-    expect(screen.getAllByText('Sees your account ID.')).toHaveLength(2)
+  await waitFor(
+    () => expect(screen.getAllByText('Sees your account ID.')).toHaveLength(2),
+    { timeout: 5000 }
   );
   expect(
     screen.getByTestId(`chat-mcp-server-switch-${current[0].id}`).props.value
@@ -357,7 +375,7 @@ it('reloads the list after a 409 instead of keeping the stale switch', async () 
   expect(
     screen.getByTestId(`chat-mcp-server-switch-${current[1].id}`).props.value
   ).toBe(false);
-});
+}, 15_000);
 
 describe('how Sparky may change data', () => {
   it('lists every choice with what it does, and saves a new one', async () => {

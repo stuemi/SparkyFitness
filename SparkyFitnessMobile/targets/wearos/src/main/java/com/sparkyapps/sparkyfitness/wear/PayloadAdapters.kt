@@ -558,6 +558,7 @@ object ContextPayloadMapper {
           exerciseId = rawEx.optStringOrNull("exerciseId")?.trim()?.takeIf { it.isNotEmpty() },
           supersetRun = rawEx.optIntOrNull("supersetRun"),
           bodyweight = rawEx.optBooleanOrNull("bodyweight"),
+          countReps = rawEx.optBooleanOrNull("countReps"),
           equipment = rawEx.optStringOrNull("equipment")?.takeIf { it.isNotBlank() },
           plates = parsePlateConfig(rawEx.optJSONObject("plates")),
           imageKey = rawEx.optStringOrNull("imageKey")?.takeIf { it.isNotBlank() },
@@ -575,6 +576,8 @@ object ContextPayloadMapper {
       setOrder = obj.optStringList("setOrder"),
       workoutFormat = obj.optStringOrNull("workoutFormat"),
       timeCapSeconds = obj.optIntOrNull("timeCapSeconds"),
+      splitClock = obj.optBoolean("splitClock", false),
+      splitStartedAtMs = parseIsoMs(obj.optStringOrNull("splitStartedAt")),
       startedAtMs = parseIsoMs(obj.optStringOrNull("startedAt")),
       armedAtMs = parseIsoMs(obj.optStringOrNull("armedAt")),
       capEndsAtMs = parseIsoMs(obj.optStringOrNull("capEndsAt")),
@@ -640,7 +643,9 @@ object ContextPayloadMapper {
     val rest: PhoneRest?,
     val armedAtMs: Long?,
     val prSetIds: Set<String>,
-    val setTimers: Map<String, Long>
+    val setTimers: Map<String, Long>,
+    /** When the part still to do began, on the phone's clock (epoch ms). */
+    val partStartedAtMs: Long? = null
   )
 
   fun parseSetTargets(obj: JSONObject): SetTargetsUpdate? {
@@ -656,7 +661,8 @@ object ContextPayloadMapper {
         reps = raw.optDoubleOrNull("targetReps"),
         durationSec = raw.optIntOrNull("targetDurationSec"),
         previousDurationSec = raw.optIntOrNull("previousDurationSec"),
-        distanceKm = raw.optDoubleOrNull("targetDistanceKm")
+        distanceKm = raw.optDoubleOrNull("targetDistanceKm"),
+        repsTyped = raw.optBooleanOrNull("repsTyped")
       )
     }
     val completed = obj.optStringList("completedSetIds").toSet()
@@ -701,7 +707,8 @@ object ContextPayloadMapper {
       rest = rest,
       armedAtMs = obj.optDoubleOrNull("armedAt")?.toLong(),
       prSetIds = prSetIds,
-      setTimers = timers
+      setTimers = timers,
+      partStartedAtMs = obj.optDoubleOrNull("partStartedAt")?.toLong()
     )
   }
 
@@ -832,6 +839,19 @@ object OutboundPayloads {
     put("medicationId", medicationId)
     put("scheduleId", scheduleId)
     put("taken", taken)
+    if (!ownerId.isNullOrEmpty()) put("ownerId", ownerId)
+  }
+
+  fun bowelLog(
+    clientId: String,
+    bristolType: Int,
+    atMs: Long,
+    ownerId: String? = null
+  ): JSONObject = JSONObject().apply {
+    put("type", "bowelLog")
+    put("clientId", clientId)
+    put("bristolType", bristolType)
+    put("at", atMs)
     if (!ownerId.isNullOrEmpty()) put("ownerId", ownerId)
   }
 

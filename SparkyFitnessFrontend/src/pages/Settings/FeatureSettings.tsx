@@ -1,15 +1,21 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import {
   Apple,
+  BookOpen,
   Gauge,
   HeartPulse,
   ListChecks,
+  Snowflake,
+  UsersRound,
   Sparkles,
   Timer,
   ToggleRight,
   type LucideIcon,
+  Video,
+  Toilet,
 } from 'lucide-react';
 import {
   FEATURE_GROUPS,
@@ -25,6 +31,11 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useActiveUser } from '@/contexts/ActiveUserContext';
+import {
+  useAchievementsOverview,
+  useAchievementsStatus,
+  useLeaveAchievementLeaderboard,
+} from '@/hooks/Achievements/useAchievements';
 import { useSetWebFeatureChoice } from '@/hooks/Settings/useFeatureChoices';
 import {
   useCycleSwitch,
@@ -132,11 +143,14 @@ function ChoiceFeatureRow({
   icon,
   label,
   description,
+  children,
 }: {
   feature: ChoiceFeatureKey;
   icon: LucideIcon;
   label: string;
   description: string;
+  /** Shown under the switch while the feature is on. */
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const { isEnabled } = useWebFeatures();
@@ -174,6 +188,7 @@ function ChoiceFeatureRow({
           onCheckedChange={(on) => choice.setFeatureOn(feature, on)}
         />
       </div>
+      {isEnabled(feature) && children}
       {choice.state === 'loadFailed' && (
         <div className="flex flex-col items-start gap-2">
           <p className="text-sm text-destructive">
@@ -213,6 +228,21 @@ function LabResultsFeatureRow() {
       description={t(
         'settings.features.labResults.description',
         'Record blood tests and follow each marker over time.'
+      )}
+    />
+  );
+}
+
+function InjuriesFeatureRow() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRow
+      feature="injuries"
+      icon={webTabIcon('injuries')}
+      label={choiceFeatureLabel(t, 'injuries')}
+      description={t(
+        'settings.features.injuries.description',
+        'Follow an injury with 0 to 10 pain ratings beside your running and lifting.'
       )}
     />
   );
@@ -263,6 +293,21 @@ function OralCareFeatureRow() {
   );
 }
 
+function BowelTrackingFeatureRow() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRow
+      feature="bowelTracking"
+      icon={Toilet}
+      label={choiceFeatureLabel(t, 'bowelTracking')}
+      description={t(
+        'settings.features.bowelTracking.description',
+        'Log bowel movements with the Bristol scale and see how often and what kind.'
+      )}
+    />
+  );
+}
+
 function RoutinesFeatureRow() {
   const { t } = useTranslation();
   return (
@@ -274,7 +319,20 @@ function RoutinesFeatureRow() {
         'settings.features.routines.description',
         'Scheduled personal-care routines to tick off each day, with streaks and reminders in the mobile app.'
       )}
-    />
+    >
+      <p className="text-sm text-muted-foreground">
+        {t(
+          'settings.features.routines.setupNote',
+          'Routines are Yes / No custom categories. Add and edit them in Settings → Custom categories.'
+        )}{' '}
+        <Link
+          to="/settings?section=custom-categories&add=routine"
+          className="underline underline-offset-2"
+        >
+          {t('settings.features.routines.setupAction', 'Add a routine')}
+        </Link>
+      </p>
+    </ChoiceFeatureRow>
   );
 }
 
@@ -339,6 +397,92 @@ function AiCoachesFeatureRow() {
   );
 }
 
+function RecipeBookFeatureRow() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRow
+      feature="recipeBook"
+      icon={BookOpen}
+      label={choiceFeatureLabel(t, 'recipeBook')}
+      description={t(
+        'settings.features.recipeBook.description',
+        'Show recipe details, filters, cooking instructions and imports from a link, text or photo. Saved meals stay available when this is off.'
+      )}
+    />
+  );
+}
+
+function SeasonalFeatureRow() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRow
+      feature="seasonal"
+      icon={Snowflake}
+      label={choiceFeatureLabel(t, 'seasonal')}
+      description={t(
+        'settings.features.seasonal.description',
+        'Snow around Christmas, fireworks around New Year, and your Year in Review on the Diary around them.'
+      )}
+    />
+  );
+}
+
+function SocialFeatureRow() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRow
+      feature="social"
+      icon={UsersRound}
+      label={choiceFeatureLabel(t, 'social')}
+      description={t(
+        'settings.features.social.description',
+        'A feed where you share posts, meals and workouts with followers, family or everyone on this server. Turning it off hides it; your posts stay.'
+      )}
+    />
+  );
+}
+
+function AchievementsFeatureRow() {
+  const { t } = useTranslation();
+  const { isEnabled } = useWebFeatures();
+  const serverOn = useAchievementsStatus().data?.enabled === true;
+  const off = !isEnabled('achievements');
+  // Off here only: the mobile app may still show it, and so may the board.
+  const { data } = useAchievementsOverview(serverOn && off);
+  const leave = useLeaveAchievementLeaderboard();
+  return (
+    <div className="space-y-2">
+      <ChoiceFeatureRow
+        feature="achievements"
+        icon={webTabIcon('achievements')}
+        label={choiceFeatureLabel(t, 'achievements')}
+        description={t(
+          'settings.features.achievements.description',
+          'XP, levels and badges for what you already log, weekly quests and an optional leaderboard. Scoring goes on while it is off, so you lose nothing.'
+        )}
+      />
+      {off && data?.leaderboard.joined && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-muted-foreground">
+            {t(
+              'settings.features.achievements.stillJoined',
+              'You joined the leaderboard. Others stop seeing you once Achievements is also off in the mobile app, or when you leave.'
+            )}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={leave.isPending}
+            onClick={() => leave.mutate()}
+          >
+            {t('achievements.leaderboard.leave', 'Leave leaderboard')}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function NutriScoreFeatureRow() {
   const { t } = useTranslation();
   return (
@@ -354,6 +498,21 @@ function NutriScoreFeatureRow() {
   );
 }
 
+function RepCountingFeatureRow() {
+  const { t } = useTranslation();
+  return (
+    <ChoiceFeatureRow
+      feature="repCounting"
+      icon={Video}
+      label={choiceFeatureLabel(t, 'repCounting')}
+      description={t(
+        'settings.features.repCounting.description',
+        'Teach your own movement from a video, for the app to count reps with. Beta.'
+      )}
+    />
+  );
+}
+
 /** One row per feature. A new registry key needs its own row here. */
 function FeatureRow({ feature }: { feature: FeatureKey }): ReactElement {
   switch (feature) {
@@ -363,12 +522,16 @@ function FeatureRow({ feature }: { feature: FeatureKey }): ReactElement {
       return <MedicationsFeatureRow />;
     case 'labResults':
       return <LabResultsFeatureRow />;
+    case 'injuries':
+      return <InjuriesFeatureRow />;
     case 'immunizations':
       return <ImmunizationsFeatureRow />;
     case 'bloodPressure':
       return <BloodPressureFeatureRow />;
     case 'oralCare':
       return <OralCareFeatureRow />;
+    case 'bowelTracking':
+      return <BowelTrackingFeatureRow />;
     case 'routines':
       return <RoutinesFeatureRow />;
     case 'symptoms':
@@ -379,12 +542,22 @@ function FeatureRow({ feature }: { feature: FeatureKey }): ReactElement {
       return <MindfulnessFeatureRow />;
     case 'aiCoaches':
       return <AiCoachesFeatureRow />;
+    case 'recipeBook':
+      return <RecipeBookFeatureRow />;
     case 'recipesTab':
       // App-only for now (`platforms: ['mobile']`), so the website never
       // offers it; an empty row keeps this switch total.
       return <></>;
     case 'nutriScore':
       return <NutriScoreFeatureRow />;
+    case 'repCounting':
+      return <RepCountingFeatureRow />;
+    case 'seasonal':
+      return <SeasonalFeatureRow />;
+    case 'social':
+      return <SocialFeatureRow />;
+    case 'achievements':
+      return <AchievementsFeatureRow />;
   }
 }
 

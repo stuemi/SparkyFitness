@@ -21,7 +21,12 @@ final class WorkoutSessionStore: ObservableObject {
     @Published private(set) var plan: ActiveWorkoutPlan?
     /// Every set of every exercise, in the order they are meant to be done.
     @Published private(set) var steps: [WorkoutStep] = []
-    @Published private(set) var currentStepIndex: Int = 0
+    @Published private(set) var currentStepIndex: Int = 0 {
+        didSet { if currentStepIndex != oldValue { partStartedAt = currentStepIndex == 0 ? nil : Date() } }
+    }
+    /// When the set on screen became current; nil for the first one, whose
+    /// part starts with the workout. Only the split clock reads it.
+    @Published private(set) var partStartedAt: Date?
     @Published private(set) var completedSetIds: Set<String> = [] {
         didSet { loggedOrder = LoggedSetOrder.synced(loggedOrder, completed: completedSetIds, planOrder: steps.map(\.plannedSet.setId)) }
     }
@@ -32,6 +37,18 @@ final class WorkoutSessionStore: ObservableObject {
     var loggedSteps: [WorkoutStep] {
         loggedOrder.compactMap { id in steps.first { $0.plannedSet.setId == id } }
     }
+    /// Reps counted from the wrist, by set id. Below anything typed.
+    @Published private(set) var suggestedReps: [String: Double] = [:]
+    /// The set whose wrist movement is being read now, or nil.
+    @Published var countingSetId: String?
+    /// True while the wrist is listening and has no number to show yet.
+    func isCountingReps(_ step: WorkoutStep) -> Bool {
+        let setId = step.plannedSet.setId
+        return countingSetId == setId && suggestedReps[setId] == nil
+            && editedValues[setId]?.reps == nil && !phoneRepsSetIds.contains(setId)
+    }
+    /// Sets whose reps the phone changed after arming; the wrist leaves them.
+    private var phoneRepsSetIds: Set<String> = []
     /// Edited weight/reps by set id. A set with no entry here is still on its
     /// planned targets.
     @Published private(set) var editedValues: [String: SetValues] = [:]
@@ -70,6 +87,9 @@ final class WorkoutSessionStore: ObservableObject {
     /// snapshot: the rest itself is not either, so after a relaunch the next
     /// update has to be free to bring the phone's back.
     private var lastPhoneRest: PhoneRest?
+    /// The part start the phone last sent, so a changed one is applied even
+    /// when no set was completed (a Start tap after a transition).
+    private var lastPhonePartStartedAt: Date?
     /// When the wearer last skipped a rest here, until another rest starts.
     /// See `StaleRest`.
     private var restSkippedAt: Date?
@@ -267,9 +287,46 @@ final class WorkoutSessionStore: ObservableObject {
         let target = targetOverrides[setId]
         return SetValues(
             weightKg: edited?.weightKg ?? target?.weightKg ?? step.plannedSet.targetWeightKg,
-            reps: edited?.reps ?? target?.reps ?? step.plannedSet.targetReps,
+            reps: edited?.reps ?? suggestedReps[setId] ?? target?.reps ?? step.plannedSet.targetReps,
             distanceKm: edited?.distanceKm ?? target?.distanceKm ?? step.plannedSet.targetDistanceKm
         )
+    }
+
+    /// The set the wrist should be counting now: an open, counted, rep set
+    /// with no rest running.
+    var repCountingSetId: String? {
+        guard let step = currentStep, !isResting, !isCompleted(step), !isTimed(step), !isCarry(step),
+              plan?.exercises.first(where: { $0.exerciseEntryId == step.exerciseEntryId })?.countReps == true
+        else { return nil }
+        return step.plannedSet.setId
+    }
+
+    /// The set to record now. Unlike counting, this includes the rest before
+    /// it, so reps begun early are not lost.
+    var repRecordingSetId: String? {
+        guard let step = currentStep, !isCompleted(step), !isTimed(step), !isCarry(step),
+              plan?.exercises.first(where: { $0.exerciseEntryId == step.exerciseEntryId })?.countReps == true
+        else { return nil }
+        return step.plannedSet.setId
+    }
+
+    /// Takes a count from the wrist. One far from the plan is more likely
+    /// walking or setting up than the set, so it is ignored.
+    func suggestReps(_ reps: Int, for setId: String) {
+        guard setId == repCountingSetId, editedValues[setId]?.reps == nil,
+              !phoneRepsSetIds.contains(setId),
+              let step = currentStep else { return }
+        let planned = targetOverrides[setId]?.reps ?? step.plannedSet.targetReps
+        if let planned, Double(reps) > planned * 2 + 2 {
+            return
+        }
+        if suggestedReps[setId] != Double(reps) { suggestedReps[setId] = Double(reps) }
+    }
+
+    /// Whether the reps shown for a set came from the wrist.
+    func isRepsSuggested(_ step: WorkoutStep) -> Bool {
+        let setId = step.plannedSet.setId
+        return suggestedReps[setId] != nil && editedValues[setId]?.reps == nil
     }
 
     /// Replaces the phone-resolved targets and adopts sets logged on the
@@ -297,7 +354,8 @@ final class WorkoutSessionStore: ObservableObject {
         completedSetIds phoneCompleted: Set<String> = [],
         phoneRest: PhoneRest? = nil,
         setTimers: [String: Date]? = nil,
-        prSetIds: Set<String> = []
+        prSetIds: Set<String> = [],
+        partStartedAt phonePartStartedAt: Date? = nil
     ) {
         guard plan?.sessionId == sessionId, revision > targetRevision else { return }
         targetRevision = revision
@@ -330,6 +388,16 @@ final class WorkoutSessionStore: ObservableObject {
         let newlyCompleted = phoneCompleted
             .subtracting(completedSetIds)
             .filter { knownIds.contains($0) }
+        for step in steps {
+            let setId = step.plannedSet.setId
+            let before = targetOverrides[setId]?.reps ?? step.plannedSet.targetReps
+            // Only a typed number is an edit; last time's reps arriving late are not.
+            if targets[setId]?.repsTyped ?? (before != nil),
+               let reps = targets[setId]?.reps, reps != before {
+                phoneRepsSetIds.insert(setId)
+                suggestedReps[setId] = nil
+            }
+        }
         targetOverrides = targets
         rememberLoggedValues(for: newlyCompleted)
         if !newlyCompleted.isEmpty {
@@ -345,6 +413,17 @@ final class WorkoutSessionStore: ObservableObject {
                 }
             }
         }
+        // A part the phone completed began when the phone says, which can be
+        // well before this update arrived. A part the wrist advanced keeps its
+        // own clock. The first part runs from the race clock, not from here.
+        // A changed start applies without a completion too: with transitions
+        // on, the phone's Start tap moves the part start and completes nothing.
+        if plan?.splitClock == true, currentStepIndex > 0,
+           let phonePartStartedAt,
+           !newlyCompleted.isEmpty || phonePartStartedAt != lastPhonePartStartedAt {
+            partStartedAt = phonePartStartedAt
+        }
+        lastPhonePartStartedAt = phonePartStartedAt
         // Sets logged here the phone has not listed yet. Only sets the phone
         // still has count: one it has since deleted will never be listed.
         let unseenHere = completedSetIds
@@ -590,6 +669,8 @@ final class WorkoutSessionStore: ObservableObject {
         currentStepIndex = 0
         completedSetIds = []
         editedValues = [:]
+        suggestedReps = [:]
+        phoneRepsSetIds = []
         loggedValues = [:]
         targetOverrides = [:]
         targetRevision = 0
@@ -598,6 +679,7 @@ final class WorkoutSessionStore: ObservableObject {
         phoneConfirmedIds = []
         pendingUnlogs = []
         lastPhoneRest = nil
+        lastPhonePartStartedAt = nil
         restSkippedAt = nil
         latestBpm = nil
         activeEnergyKcal = nil
@@ -649,7 +731,9 @@ final class WorkoutSessionStore: ObservableObject {
             pausedAt: pausedAt,
             excludedPauseSeconds: excludedPauseSeconds,
             intervalRevision: revision,
-            fromPreset: plan.fromPreset
+            fromPreset: plan.fromPreset,
+            splitClock: plan.splitClock,
+            splitStartedAt: plan.splitStartedAt
         )
         persistSnapshot(reportedEnergyKcal: nil)
     }
@@ -686,9 +770,19 @@ final class WorkoutSessionStore: ObservableObject {
             pausedAt: current.pausedAt,
             excludedPauseSeconds: current.excludedPauseSeconds,
             intervalRevision: current.intervalRevision,
-            fromPreset: current.fromPreset
+            fromPreset: current.fromPreset,
+            splitClock: newPlan.splitClock,
+            splitStartedAt: newPlan.splitStartedAt ?? current.splitStartedAt
         )
+        let movements = steps.map { ($0.plannedSet.setId, $0.exerciseName) }
         steps = Self.steps(for: newPlan)
+        // A swapped exercise keeps its set ids; a count of the old movement
+        // must not follow them.
+        let names = Dictionary(steps.map { ($0.plannedSet.setId, $0.exerciseName) },
+                               uniquingKeysWith: { first, _ in first })
+        for (setId, name) in movements where names[setId] != name {
+            suggestedReps[setId] = nil
+        }
         let adopted = pendingUnknownCompletions.filter { id in
             steps.contains { $0.plannedSet.setId == id }
         }
@@ -699,7 +793,10 @@ final class WorkoutSessionStore: ObservableObject {
         }
         if let cursorSetId,
            let index = steps.firstIndex(where: { $0.plannedSet.setId == cursorSetId }) {
+            // The same set, possibly in another place: its part clock runs on.
+            let keptPartStart = partStartedAt
             currentStepIndex = index
+            if index > 0 { partStartedAt = keptPartStart ?? partStartedAt }
         } else {
             currentStepIndex = steps.indices.first { !isCompleted(steps[$0]) } ?? steps.count
         }
@@ -732,6 +829,8 @@ final class WorkoutSessionStore: ObservableObject {
         currentStepIndex = 0
         completedSetIds = []
         editedValues = [:]
+        suggestedReps = [:]
+        phoneRepsSetIds = []
         loggedValues = [:]
         targetOverrides = [:]
         targetRevision = 0
@@ -741,6 +840,7 @@ final class WorkoutSessionStore: ObservableObject {
         pendingUnlogs = []
         pendingSetCompletion = nil
         lastPhoneRest = nil
+        lastPhonePartStartedAt = nil
         restSkippedAt = nil
         latestBpm = nil
         activeEnergyKcal = nil
@@ -1441,6 +1541,9 @@ final class WorkoutSessionStore: ObservableObject {
         /// A set logged here that has not been sent yet because the wearer is
         /// still picking an effort. Optional so older snapshots still decode.
         var pendingSetCompletion: PendingSetCompletion?
+        /// When the set on screen became current, so a relaunch keeps the split
+        /// clock's part time. Optional so older snapshots still decode.
+        var partStartedAt: Date?
     }
 
     /// A completed set waiting on the effort screen. Kept in the snapshot so
@@ -1633,7 +1736,8 @@ final class WorkoutSessionStore: ObservableObject {
             heartRateMax: heartRateMax,
             countedHeartRateSeconds: Array(countedHeartRateSeconds),
             baselineStructure: baselineStructure,
-            pendingSetCompletion: pendingSetCompletion
+            pendingSetCompletion: pendingSetCompletion,
+            partStartedAt: partStartedAt
         )
         if let data = try? JSONEncoder().encode(snapshot) {
             defaults.set(data, forKey: snapshotKey)
@@ -1653,6 +1757,8 @@ final class WorkoutSessionStore: ObservableObject {
         exerciseWindowStartedAt = [:]
         exerciseWindowSeconds = snapshot.exerciseWindowSeconds ?? [:]
         currentStepIndex = min(snapshot.currentStepIndex, steps.count)
+        // Setting the index restarted the part; the recovered one began earlier.
+        if currentStepIndex > 0 { partStartedAt = snapshot.partStartedAt ?? partStartedAt }
         openCurrentExerciseWindow()
         completedSetIds = Set(snapshot.completedSetIds)
         loggedOrder = LoggedSetOrder.synced(snapshot.completedSetIds, completed: completedSetIds, planOrder: steps.map(\.plannedSet.setId))

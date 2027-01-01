@@ -17,6 +17,12 @@ import { applicationName } from './applicationName.js';
 import { trackPoolProgress } from './poolBusy.js';
 const { Pool, types } = pg;
 
+// Only scoped queries opt into cancellation at dispatch. Legacy transactions
+// may still need to persist a rotated token or release a session lock.
+export type ScopedQueryConfig = pg.QueryConfig<unknown[]> & {
+  workSignal: AbortSignal;
+};
+
 export const dbContextStorage = new AsyncLocalStorage<{
   authenticatedUserId: string;
   actorIsFixed?: boolean;
@@ -71,9 +77,14 @@ const RESTORED_WHILE_RUNNING =
  * write request or job holds across it stays open. Its next query is refused
  * while a restore runs and once the restored database is in, as a new
  * connection would be. Callback and streaming queries (cursors, COPY) pass
- * unchecked, and so do ROLLBACK and COMMIT, so stopped work can still end its
- * transaction: one that touched a table blocks the load until it ends, so a
- * transaction spanning a restore has written nothing.
+ * unchecked, and so does ROLLBACK, so stopped work can still end its
+ * transaction. COMMIT is refused like any statement: a transaction that wrote
+ * before the restore began and commits after its safety backup would be
+ * missing from that backup and then replaced by the load. A refused COMMIT
+ * rolls the transaction back, as PostgreSQL does for a COMMIT of a failed
+ * one, so a caller that commits in `finally` never returns a client with its
+ * locks still held (they would keep the load waiting); a client whose
+ * rollback fails is ended, so the pool drops it.
  */
 function refuseHeldQueriesAfterRestore(pool: pg.Pool): void {
   pool.on('connect', (client) => {
@@ -83,9 +94,40 @@ function refuseHeldQueriesAfterRestore(pool: pg.Pool): void {
         return query(...args);
       return refuseWorkDuringRestore({
         query: query as pg.ClientBase['query'],
-      }).then(() => query(...args));
+      }).then(
+        () => {
+          // The restore probe can outlast the work that requested this query.
+          if (typeof args[0] === 'object') {
+            const config = args[0] as Partial<ScopedQueryConfig>;
+            config.workSignal?.throwIfAborted();
+          }
+          return query(...args);
+        },
+        async (error: unknown) => {
+          // Ending a client the rollback failed on makes the pool drop it
+          // on release instead of handing it out mid-transaction.
+          if (isCommit(args)) {
+            await Promise.resolve(query('ROLLBACK')).catch(() =>
+              client.end().catch(() => {})
+            );
+          }
+          throw error;
+        }
+      );
     }) as typeof client.query;
   });
+}
+
+function queryText(args: unknown[]): unknown {
+  const [first] = args;
+  return typeof first === 'string'
+    ? first
+    : (first as { text?: unknown } | undefined)?.text;
+}
+
+function isCommit(args: unknown[]): boolean {
+  const text = queryText(args);
+  return typeof text === 'string' && /^\s*(COMMIT|END)\b/i.test(text);
 }
 
 function isCheckableQuery(args: unknown[]): boolean {
@@ -93,8 +135,8 @@ function isCheckableQuery(args: unknown[]): boolean {
   if (typeof args.at(-1) === 'function') return false;
   const config = first as { submit?: unknown; text?: unknown } | undefined;
   if (typeof config?.submit === 'function') return false;
-  const text = typeof first === 'string' ? first : config?.text;
-  return typeof text === 'string' && !/^\s*(ROLLBACK|COMMIT|END)\b/i.test(text);
+  const text = queryText(args);
+  return typeof text === 'string' && !/^\s*(ROLLBACK|ABORT)\b/i.test(text);
 }
 
 function createOwnerPoolInstance() {
@@ -225,9 +267,8 @@ async function raceWithAbortSignal<T>(
  * work that was stopped (see utils/abortScope.ts), also when it was stopped
  * while the acquire or context setup waited.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function getClient(
-  userId: any,
+  userId: string | number | null | undefined,
   authenticatedUserId: string | null = null
 ) {
   if (!userId) {
@@ -255,6 +296,15 @@ async function getClient(
         workSignal.throwIfAborted();
       }
       try {
+        // PostgreSQL accepts a second BEGIN with a warning. Never set a new
+        // actor's context or commit work inside a previous caller's transaction.
+        if (client.getTransactionStatus() !== 'I') {
+          log(
+            'error',
+            'Database checkout was not idle. Discarding the connection before starting work.'
+          );
+          throw new Error('Database connection was not idle at checkout');
+        }
         await raceWithAbortSignal(
           client.query('SELECT public.set_app_context($1, $2)', [
             userId,

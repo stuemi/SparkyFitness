@@ -5,14 +5,16 @@ import React, {
   useEffect,
   useCallback,
 } from 'react';
+import ShareRow from '../components/share/ShareRow';
 import { useTranslation } from 'react-i18next';
-import { formatLocalizedNumber } from '../localization';
+import { formatLocalizedNumber, getAppLocale } from '../localization';
 import {
   View,
   Text,
   TouchableOpacity,
   Pressable,
   ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 import Button from '../components/ui/Button';
 import Animated, {
@@ -49,7 +51,9 @@ import {
   isCookedWeightUnit,
   toHourMinute,
 } from '@workspace/shared';
-import LiveDailyTotalsStrip from '../components/LiveDailyTotalsStrip';
+import LiveDailyTotalsStrip, {
+  useWrapLiveDailyTotals,
+} from '../components/LiveDailyTotalsStrip';
 import CookedWeightSection, {
   type CookedWeightResult,
 } from '../components/CookedWeightSection';
@@ -59,6 +63,7 @@ import {
   normalizeDate,
   formatDateLabel,
   getDeviceTimezone,
+  formatDate,
 } from '../utils/dateUtils';
 import { getLocalizedMealLabel } from '../constants/meals';
 import {
@@ -74,6 +79,7 @@ import { useFoodVariants } from '../hooks/useFoodVariants';
 import { useDeleteFoodEntry } from '../hooks/useDeleteFoodEntry';
 import { useRefetchOnFocus } from '../hooks/useRefetchOnFocus';
 import { useCopyFoodEntry } from '../hooks/useCopyFoodEntry';
+import { useOfferJumpToCopiedDay } from '../hooks/useOfferJumpToCopiedDay';
 import CopyMealSheet, {
   type CopyMealSheetRef,
 } from '../components/CopyMealSheet';
@@ -213,13 +219,19 @@ const FoodEntryViewScreen: React.FC<FoodEntryViewScreenProps> = ({
     });
   const isEntryImagePending = isSettingEntryImage || isClearingEntryImage;
   const insets = useSafeAreaInsets();
+  const scrollDailyTotals = useWrapLiveDailyTotals();
+  const { fontScale } = useWindowDimensions();
   const activeWorkoutBarPadding = useActiveWorkoutBarPadding('stack');
   const { profile } = useProfile();
   const calendarRef = useRef<CalendarSheetRef>(null);
   const timeSheetRef = useRef<TimeSheetRef>(null);
   const copySheetRef = useRef<CopyMealSheetRef>(null);
+  const offerJumpToCopiedDay = useOfferJumpToCopiedDay();
   const { copyFood, isPending: isCopyPending } = useCopyFoodEntry({
-    onSuccess: () => copySheetRef.current?.dismiss(),
+    onSuccess: (targetDate) => {
+      copySheetRef.current?.dismiss();
+      offerJumpToCopiedDay(normalizeDate(entry.entry_date), targetDate);
+    },
   });
 
   useEffect(() => {
@@ -1272,24 +1284,31 @@ const FoodEntryViewScreen: React.FC<FoodEntryViewScreenProps> = ({
     [displayValues, editServings, selectedDate, initialDate, entry]
   );
 
+  const dailyTotals = isEditing && (
+    <LiveDailyTotalsStrip
+      date={selectedDate}
+      delta={liveDailyDelta}
+      showNetCarbs={showNetCarbs}
+      className={scrollDailyTotals ? '-mx-4 -mt-4' : undefined}
+    />
+  );
+
   return (
     <View className="flex-1 bg-background">
       {header}
-      {isEditing && (
-        <LiveDailyTotalsStrip
-          date={selectedDate}
-          delta={liveDailyDelta}
-          showNetCarbs={showNetCarbs}
-        />
-      )}
+      {!scrollDailyTotals && dailyTotals}
 
       <ScrollView
         className="flex-1"
+        keyboardShouldPersistTaps={
+          isEditing && scrollDailyTotals ? 'handled' : undefined
+        }
         contentContainerClassName="px-4 py-4 gap-4"
         contentContainerStyle={{
           paddingBottom: insets.bottom + 16 + activeWorkoutBarPadding,
         }}
       >
+        {scrollDailyTotals && dailyTotals}
         <Animated.View layout={LinearTransition.duration(300)}>
           <View className="flex-row items-start gap-2">
             <Text className="text-text-primary text-3xl font-bold flex-shrink">
@@ -1321,7 +1340,7 @@ const FoodEntryViewScreen: React.FC<FoodEntryViewScreenProps> = ({
           {isEditing ? (
             <FadeView key="edit-serving">
               <View className="mt-3">
-                <View className="flex-row items-center">
+                <View className="flex-row flex-wrap items-center">
                   <StepperInput
                     value={quantityText}
                     onChangeText={updateQuantityText}
@@ -1329,13 +1348,15 @@ const FoodEntryViewScreen: React.FC<FoodEntryViewScreenProps> = ({
                     onIncrement={() => adjustQuantity(1)}
                     onDecrement={() => adjustQuantity(-1)}
                     keyboardType="decimal-pad"
+                    inputWidth={Math.max(56, Math.ceil(44 * fontScale))}
+                    controlHeight={Math.max(40, Math.ceil(24 * fontScale))}
                     inputProps={{ editable: !quantityLocked }}
                   />
                   <Text className="text-text-primary text-base font-medium ml-2">
                     {formatServingUnit(displayValues.servingUnit)}
                   </Text>
                 </View>
-                <View className="flex-row items-center mt-2">
+                <View className="flex-row flex-wrap items-center mt-2">
                   <Text className="text-text-secondary text-sm">
                     {formatLocalizedNumber(editServings, {
                       maximumFractionDigits: 2,
@@ -1374,7 +1395,7 @@ const FoodEntryViewScreen: React.FC<FoodEntryViewScreenProps> = ({
                         <TouchableOpacity
                           onPress={onPress}
                           activeOpacity={0.7}
-                          className="flex-row items-center ml-1"
+                          className="flex-row shrink items-center ml-1"
                           accessibilityRole="button"
                           accessibilityLabel={t(
                             'foodEntryView.servingOptionsLabel',
@@ -1384,7 +1405,7 @@ const FoodEntryViewScreen: React.FC<FoodEntryViewScreenProps> = ({
                             }
                           )}
                         >
-                          <Text className="text-text-secondary text-sm">
+                          <Text className="shrink text-text-secondary text-sm">
                             {' - '}
                             {displayValues.servingSize}{' '}
                             {formatServingUnit(displayValues.servingUnit)}{' '}
@@ -1868,6 +1889,28 @@ const FoodEntryViewScreen: React.FC<FoodEntryViewScreenProps> = ({
             </>
           ) : null}
         </Animated.View>
+
+        {canEdit && !isEditing && !entry.food_entry_meal_id ? (
+          <ShareRow
+            request={{
+              kind: 'meal',
+              social: {
+                kind: 'food',
+                id: entry.id,
+                label: entry.food_name ?? '',
+              },
+              name: entry.food_name ?? '',
+              subtitle: formatDate(entry.entry_date, getAppLocale()),
+              nutrition: {
+                calories: scaledValue(entry.calories, entry),
+                protein: viewProtein,
+                carbs: viewCarbs,
+                fat: viewFat,
+              },
+              items: [],
+            }}
+          />
+        ) : null}
 
         {canEdit && !isEditing ? (
           <Button

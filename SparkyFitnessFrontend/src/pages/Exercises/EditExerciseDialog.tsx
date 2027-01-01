@@ -8,6 +8,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import ExerciseDistanceUnitField from './ExerciseDistanceUnitField';
 import ExerciseLoadConventionField from './ExerciseLoadConventionField';
 import BodyweightPercentageField from './BodyweightPercentageField';
 import { Input } from '@/components/ui/input';
@@ -39,6 +40,7 @@ import {
 import { resolveExerciseImageSrc } from '@/utils/exercises';
 import { HealthActivityTypeSelect } from '@/components/HealthActivityTypeSelect';
 import { TagInput } from '@/components/ui/TagInput';
+import { ExerciseEquipmentLinkField } from '@/pages/Exercises/ExerciseEquipmentLinkField';
 import { localizeMuscle, localizeEquipment } from '@/utils/exerciseTaxonomy';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { kcalFromEnergyInput, shownEnergyInput } from '@/utils/energyInput';
@@ -188,6 +190,12 @@ export default function EditExerciseDialog({ form }: EditExerciseDialogProps) {
               modality={form.editExerciseModality}
               value={form.editExerciseLoadConvention}
               onChange={form.setEditExerciseLoadConvention}
+            />
+            <ExerciseDistanceUnitField
+              id="edit-distance-unit"
+              modality={form.editExerciseModality}
+              value={form.editExerciseDistanceUnit}
+              onChange={form.setEditExerciseDistanceUnit}
             />
             <BodyweightPercentageField
               id="edit-bodyweight-percentage"
@@ -343,6 +351,12 @@ export default function EditExerciseDialog({ form }: EditExerciseDialogProps) {
                 />
               </div>
             </div>
+
+            <ExerciseEquipmentLinkField
+              id="edit-equipment-link"
+              value={form.equipmentLink.choice}
+              onChange={form.equipmentLink.setChoice}
+            />
 
             {/* Primary Muscles */}
             <div className="grid grid-cols-4 items-start gap-4">
@@ -522,7 +536,7 @@ export default function EditExerciseDialog({ form }: EditExerciseDialogProps) {
           </div>
         )}
 
-        <Button onClick={form.handleEditExercise}>
+        <Button onClick={form.handleEditExercise} disabled={form.isSubmitting}>
           {isDuplicate
             ? t('exercise.databaseManager.saveCopy', 'Save Copy')
             : t('common.saveChanges', 'Save Changes')}

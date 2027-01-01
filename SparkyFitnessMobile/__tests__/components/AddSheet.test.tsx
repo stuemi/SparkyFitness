@@ -1,5 +1,5 @@
 import React from 'react';
-import { BackHandler, Platform } from 'react-native';
+import { BackHandler, Dimensions, Platform } from 'react-native';
 import { render, fireEvent, act } from '@testing-library/react-native';
 import AddSheet, { type AddSheetRef } from '../../src/components/AddSheet';
 import {
@@ -40,7 +40,10 @@ jest.mock('@gorhom/bottom-sheet', () => {
 
   return {
     BottomSheetModal: React.forwardRef(
-      ({ children, onDismiss, onAnimate, onChange }: any, ref) => {
+      (
+        { children, onDismiss, onAnimate, onChange, backdropComponent }: any,
+        ref
+      ) => {
         // Test mock stashes the latest handlers for assertions; writing to the
         // module-scoped controls during the mock's render is intentional.
         mockBottomSheetControls.onDismiss = onDismiss;
@@ -55,6 +58,7 @@ jest.mock('@gorhom/bottom-sheet', () => {
         return React.createElement(
           View,
           { testID: 'add-sheet-modal' },
+          backdropComponent ? backdropComponent({}) : null,
           children
         );
       }
@@ -444,6 +448,98 @@ describe('AddSheet', () => {
       const hidden = renderAddSheet({ onOpenCycle, cycleLabel: 'Cycle' });
       expect(hidden.queryByText('Cycle')).toBeNull();
     });
+
+    it('offers the Blood Pressure row while it is on, and leaves it out while it is off', () => {
+      const onAddBloodPressure = jest.fn();
+      const shown = renderAddSheet({ onAddBloodPressure });
+      fireEvent.press(shown.getByText('Blood Pressure'));
+      expect(onAddBloodPressure).toHaveBeenCalledTimes(1);
+      shown.unmount();
+
+      mockUnavailableItems = new Set(['bloodPressure']);
+      const hidden = renderAddSheet({ onAddBloodPressure });
+      expect(hidden.queryByText('Blood Pressure')).toBeNull();
+      expect(hidden.getByText('Symptoms & Health')).toBeTruthy();
+    });
+
+    it('offers the Lab Results row while it is on, and leaves it out while it is off', () => {
+      const shown = renderAddSheet({ onAddLabResult: jest.fn() });
+      expect(shown.getByText('Lab Results')).toBeTruthy();
+      shown.unmount();
+
+      mockUnavailableItems = new Set(['labResults']);
+      const hidden = renderAddSheet({ onAddLabResult: jest.fn() });
+      expect(hidden.queryByText('Lab Results')).toBeNull();
+      expect(hidden.getByText('Symptoms & Health')).toBeTruthy();
+    });
+  });
+
+  it('opens the Lab Results chooser from a row, without dismissing the sheet', () => {
+    const { ref, getByText, queryByText } = renderAddSheet({
+      onAddLabResult: jest.fn(),
+      onImportLabResult: jest.fn(),
+    });
+
+    act(() => ref.current?.present());
+    fireEvent.press(getByText('Lab Results'));
+
+    expect(getByText('Add manually')).toBeTruthy();
+    expect(getByText('Import from a report')).toBeTruthy();
+    expect(queryByText('Food')).toBeNull();
+    expect(mockBottomSheetControls.dismiss).not.toHaveBeenCalled();
+  });
+
+  it('fires onAddLabResult from the Lab Results chooser and dismisses the sheet', () => {
+    const onAddLabResult = jest.fn();
+    const onImportLabResult = jest.fn();
+    const { ref, getByText } = renderAddSheet({
+      onAddLabResult,
+      onImportLabResult,
+    });
+
+    act(() => ref.current?.present());
+    fireEvent.press(getByText('Lab Results'));
+    fireEvent.press(getByText('Add manually'));
+
+    expect(onAddLabResult).toHaveBeenCalledTimes(1);
+    expect(onImportLabResult).not.toHaveBeenCalled();
+    expect(mockBottomSheetControls.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('fires onImportLabResult from the Lab Results chooser and dismisses the sheet', () => {
+    const onAddLabResult = jest.fn();
+    const onImportLabResult = jest.fn();
+    const { ref, getByText } = renderAddSheet({
+      onAddLabResult,
+      onImportLabResult,
+    });
+
+    act(() => ref.current?.present());
+    fireEvent.press(getByText('Lab Results'));
+    fireEvent.press(getByText('Import from a report'));
+
+    expect(onImportLabResult).toHaveBeenCalledTimes(1);
+    expect(onAddLabResult).not.toHaveBeenCalled();
+    expect(mockBottomSheetControls.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the whole sheet from Done while the Lab Results chooser is open', () => {
+    const onDismissWithoutAction = jest.fn();
+    const { ref, getByText } = renderAddSheet({
+      onAddLabResult: jest.fn(),
+      onImportLabResult: jest.fn(),
+      onDismissWithoutAction,
+    });
+
+    act(() => ref.current?.present());
+    fireEvent.press(getByText('Lab Results'));
+    expect(getByText('Add manually')).toBeTruthy();
+
+    fireEvent.press(getByText('Done'));
+    expect(mockBottomSheetControls.dismiss).toHaveBeenCalled();
+    act(() => mockBottomSheetControls.onDismiss?.());
+
+    expect(onDismissWithoutAction).toHaveBeenCalledTimes(1);
   });
 
   it('dismisses from Done without counting as an action', () => {
@@ -456,6 +552,92 @@ describe('AddSheet', () => {
     act(() => mockBottomSheetControls.onDismiss?.());
 
     expect(onDismissWithoutAction).toHaveBeenCalledTimes(1);
+  });
+
+  describe('rotation while open (#4438)', () => {
+    const portrait = { width: 400, height: 800, scale: 2, fontScale: 1 };
+    const landscape = { width: 800, height: 400, scale: 2, fontScale: 1 };
+    const setWindow = (size: typeof portrait) =>
+      act(() => {
+        Dimensions.set({ window: size, screen: size });
+      });
+
+    beforeEach(() => setWindow(portrait));
+    afterEach(() => setWindow(portrait));
+
+    function openAndRotate() {
+      const view = renderAddSheet();
+      act(() => view.ref.current?.present());
+      act(() => mockBottomSheetControls.onAnimate?.(-1, 0));
+      expect(mockBottomSheetControls.openCount).toBe(1);
+      setWindow(landscape);
+      return view;
+    }
+
+    it('dismisses and presents again on the same menu', () => {
+      __resetAppPreferencesStoreForTests();
+      useAppPreferencesStore.setState({
+        addMenuCards: ['food', 'mood', 'measurements', 'scanFood'],
+      });
+      const { ref, getByText } = renderAddSheet({ onAddMood: jest.fn() });
+      act(() => ref.current?.present());
+      act(() => mockBottomSheetControls.onAnimate?.(-1, 0));
+      fireEvent.press(getByText('Exercise'));
+      setWindow(landscape);
+
+      expect(mockBottomSheetControls.dismiss).toHaveBeenCalledTimes(1);
+      act(() => mockBottomSheetControls.onDismiss?.());
+
+      expect(mockBottomSheetControls.openCount).toBe(2);
+      expect(getByText('Workout')).toBeTruthy();
+      __resetAppPreferencesStoreForTests();
+    });
+
+    it('presents again after the close finishes', () => {
+      openAndRotate();
+
+      expect(mockBottomSheetControls.dismiss).toHaveBeenCalledTimes(1);
+      act(() => mockBottomSheetControls.onDismiss?.());
+
+      expect(mockBottomSheetControls.openCount).toBe(2);
+    });
+
+    it('stays closed when the backdrop is tapped during the reopen', () => {
+      const onDismissWithoutAction = jest.fn();
+      const view = renderAddSheet({ onDismissWithoutAction });
+      act(() => view.ref.current?.present());
+      act(() => mockBottomSheetControls.onAnimate?.(-1, 0));
+      setWindow(landscape);
+      fireEvent.press(view.getByTestId('add-sheet-rotation-backdrop'));
+      act(() => mockBottomSheetControls.onDismiss?.());
+
+      expect(mockBottomSheetControls.openCount).toBe(1);
+      expect(onDismissWithoutAction).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays closed when Done is pressed during the reopen', () => {
+      const onDismissWithoutAction = jest.fn();
+      const view = renderAddSheet({ onDismissWithoutAction });
+      act(() => view.ref.current?.present());
+      act(() => mockBottomSheetControls.onAnimate?.(-1, 0));
+      setWindow(landscape);
+      fireEvent.press(view.getByText('Done'));
+      act(() => mockBottomSheetControls.onDismiss?.());
+
+      expect(mockBottomSheetControls.openCount).toBe(1);
+      expect(onDismissWithoutAction).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not cancelled by a late onAnimate or onChange for the old open', () => {
+      openAndRotate();
+
+      act(() => mockBottomSheetControls.onChange?.(0));
+      act(() => mockBottomSheetControls.onAnimate?.(-1, 0));
+      act(() => mockBottomSheetControls.onAnimate?.(0, -1));
+      act(() => mockBottomSheetControls.onDismiss?.());
+
+      expect(mockBottomSheetControls.openCount).toBe(2);
+    });
   });
 
   describe('guided check-in row', () => {
@@ -546,7 +728,8 @@ describe('AddSheet', () => {
     act(() => ref.current?.present({ initialMenu: 'exercise' }));
     expect(getByText(catalogText('pl', 'addSheet.workout'))).toBeTruthy();
     expect(getByText(catalogText('pl', 'addSheet.liveSets'))).toBeTruthy();
-    expect(getByText(catalogText('pl', 'common.back'))).toBeTruthy();
+    expect(getByText(catalogText('pl', 'addSheet.exercise'))).toBeTruthy();
+    expect(getByText(catalogText('pl', 'common.done'))).toBeTruthy();
     await i18n.changeLanguage('en');
   });
 
@@ -608,6 +791,24 @@ describe('AddSheet', () => {
       expect(pressBack()).toBe(true);
 
       expect(queryByText('Live sets & reps')).toBeNull();
+      expect(getByText('Food')).toBeTruthy();
+      expect(mockBottomSheetControls.dismiss).not.toHaveBeenCalled();
+    });
+
+    it('returns from the Lab Results chooser to the main menu', () => {
+      const { ref, getByText, queryByText } = renderAddSheet({
+        onAddLabResult: jest.fn(),
+        onImportLabResult: jest.fn(),
+      });
+
+      act(() => ref.current?.present());
+      fireOpened();
+      fireEvent.press(getByText('Lab Results'));
+      expect(getByText('Add manually')).toBeTruthy();
+
+      expect(pressBack()).toBe(true);
+
+      expect(queryByText('Add manually')).toBeNull();
       expect(getByText('Food')).toBeTruthy();
       expect(mockBottomSheetControls.dismiss).not.toHaveBeenCalled();
     });

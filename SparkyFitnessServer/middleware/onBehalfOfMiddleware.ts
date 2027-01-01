@@ -1,8 +1,10 @@
 import { canActForUser } from '../utils/actForUser.js';
+import { noteAccountAccess } from '../services/accountEventService.js';
 import { log } from '../config/logging.js';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const onBehalfOfMiddleware = async (req: any, res: any, next: any) => {
-  const onBehalfOfUserId = req.headers['x-on-behalf-of-user-id'];
+  // IDs are compared as text, and the database returns them in lower case.
+  const onBehalfOfUserId = req.headers['x-on-behalf-of-user-id']?.toLowerCase();
   const authUserId = req.authenticatedUserId || req.userId;
 
   if (onBehalfOfUserId && authUserId) {
@@ -19,6 +21,7 @@ const onBehalfOfMiddleware = async (req: any, res: any, next: any) => {
       if (hasAccess) {
         req.originalUserId = authUserId; // Store the actual authenticated user's ID
         req.userId = onBehalfOfUserId; // Set the userId to the one being acted on behalf of
+        noteAccountAccess(onBehalfOfUserId, authUserId);
         log(
           'info',
           `User ${req.originalUserId} is acting on behalf of user ${req.userId}`

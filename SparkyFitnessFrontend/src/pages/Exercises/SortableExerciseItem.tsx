@@ -37,6 +37,10 @@ import { CSS } from '@dnd-kit/utilities';
 import ExerciseHistoryDisplay from '@/components/ExerciseHistoryDisplay';
 import { SortableSetItem } from './SortableWorkoutSet';
 import { CardioLog } from './CardioLog';
+import {
+  PresetEquipmentPicker,
+  type PresetEquipmentOption,
+} from './PresetEquipmentPicker';
 import { kgToLbs, lbsToKg } from '@/utils/unitConversions';
 import type {
   WorkoutPreset,
@@ -59,11 +63,14 @@ import {
   boundedDoubleProgressionTop,
   boundedRepRangeMin,
   doubleProgressionBottom,
-  gymMachineTitle,
+  type PresetEquipment,
   PresetSessionResponse,
   resolveExerciseModality,
   type GymMachineResponse,
   type PresetExerciseMachine,
+  exerciseDistanceFromKm,
+  exerciseDistanceToKm,
+  ownDistanceUnit,
 } from '@workspace/shared';
 import { SetColumnHeaders } from './SetHeader';
 import { toSetTableModality } from '@/constants/exercises';
@@ -126,7 +133,9 @@ export type WorkoutSetField =
   | 'weight'
   | 'duration'
   | 'rest_time'
-  | 'rpe';
+  | 'rpe'
+  | 'target_pace'
+  | 'target_rpe';
 interface SortableExerciseItemProps {
   ex: SortableExerciseItemData & {
     progression_mode?:
@@ -182,7 +191,7 @@ interface SortableExerciseItemProps {
   simplified?: boolean;
   /**
    * The person's gym machines (#3990). Given only where a machine can be
-   * saved (the preset form); without it no machine picker is shown.
+   * saved (the preset form); without it only own text can be picked.
    */
   machines?: readonly GymMachineResponse[];
   /**
@@ -261,7 +270,7 @@ export const SortableExerciseItem = ({
   const { t } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(true);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
-  const { distanceUnit } = usePreferences();
+  const { distanceUnit: accountDistanceUnit } = usePreferences();
 
   // Local React State
   const [progressionMode, setProgressionMode] = useState<
@@ -309,9 +318,6 @@ export const SortableExerciseItem = ({
   const [repStep, setRepStep] = useState<string>(() =>
     optionalText(ex.rep_step)
   );
-  const [equipmentBrand, setEquipmentBrand] = useState<string>(
-    ex.equipment_brand ?? ''
-  );
   const [supersetGroup, setSupersetGroup] = useState<number | null>(
     ex.superset_group ?? null
   );
@@ -331,6 +337,16 @@ export const SortableExerciseItem = ({
     ex.category
   );
   const isCardio = modality === 'duration_distance';
+  const exerciseInfo =
+    ('exercise_snapshot' in ex ? ex.exercise_snapshot : undefined) ??
+    ('exercise' in ex ? ex.exercise : undefined);
+  const cardioDistanceUnit =
+    ownDistanceUnit({
+      distance_unit:
+        ('distance_unit' in ex ? ex.distance_unit : undefined) ??
+        exerciseInfo?.distance_unit,
+      modality,
+    }) ?? accountDistanceUnit;
   const setTableModality = toSetTableModality(modality);
   const hasSets = Array.isArray(ex.sets) && ex.sets.length > 0;
 
@@ -361,12 +377,23 @@ export const SortableExerciseItem = ({
     ('duration_minutes' in ex ? ex.duration_minutes : undefined) ??
     (cardioSet?.duration != null ? cardioSet.duration / 60 : undefined) ??
     '';
-  const cardioDistance = ('distance' in ex ? ex.distance : undefined) ?? '';
+  const cardioDistanceKm =
+    cardioSet?.distance ?? ('distance' in ex ? ex.distance : undefined);
+  const cardioDistance =
+    cardioDistanceKm != null
+      ? exerciseDistanceFromKm(Number(cardioDistanceKm), cardioDistanceUnit)
+      : '';
   const cardioCalories =
     ('calories_burned' in ex ? ex.calories_burned : undefined) ?? '';
   const cardioHr =
     ('avg_heart_rate' in ex ? ex.avg_heart_rate : undefined) ?? '';
   const cardioRpe = cardioSet?.rpe ?? '';
+  const targetPace =
+    (cardioSet && 'target_pace' in cardioSet ? cardioSet.target_pace : null) ??
+    null;
+  const targetRpe =
+    (cardioSet && 'target_rpe' in cardioSet ? cardioSet.target_rpe : null) ??
+    null;
 
   const handleCardioSetChange = (
     field: SetFieldKey,
@@ -532,23 +559,11 @@ export const SortableExerciseItem = ({
     ((progressionMode === 'rep_goal' || progressionMode === 'fixed') &&
       incrementType === 'weight');
 
-  const handleEquipmentChange = (text: string) => {
-    setEquipmentBrand(text);
-    onExerciseFieldChange?.(
-      exerciseIndex,
-      'equipment_brand',
-      text.trim() || null
-    );
-  };
-
   // Controlled by the form state, so a replaced exercise shows its cleared link.
   const machineId = ex.machine_id ?? null;
-  const handleMachineChange = (val: string) => {
-    onExerciseFieldChange?.(
-      exerciseIndex,
-      'machine_id',
-      val === 'none' ? null : val
-    );
+  const handleEquipmentChange = (choice: PresetEquipment) => {
+    onExerciseFieldChange?.(exerciseIndex, 'machine_id', choice.machineId);
+    onExerciseFieldChange?.(exerciseIndex, 'equipment_brand', choice.text);
   };
 
   // A linked machine missing from a confirmed (fresh) list was deleted
@@ -559,7 +574,7 @@ export const SortableExerciseItem = ({
     !machines.some((machine) => machine.id === machineId);
   const linkedMachineDeleted = machinesConfirmed && linkedMachineMissing;
   // Until then a cached list may just not know the machine yet: keep it listed.
-  const machineOptions: { id: string; name: string; label?: string | null }[] =
+  const machineOptions: PresetEquipmentOption[] =
     linkedMachineMissing && !linkedMachineDeleted && ex.machine
       ? [ex.machine, ...(machines ?? [])]
       : [...(machines ?? [])];
@@ -569,30 +584,27 @@ export const SortableExerciseItem = ({
     }
   }, [linkedMachineDeleted, exerciseIndex, onExerciseFieldChange]);
 
-  // Picking a machine is saved with the preset, so it shows only where
-  // the edits can be saved (the preset form, which passes `machines`).
-  const machinePicker =
-    onExerciseFieldChange && !isWorkoutPreset && machines ? (
+  // The choice is saved with the preset, so it shows only where the edits
+  // can be saved (the preset form).
+  const equipmentPicker =
+    onExerciseFieldChange && !isWorkoutPreset ? (
       <div>
         <Label
-          htmlFor={`machine-${sortableId}`}
+          htmlFor={`equipment-${sortableId}`}
           className="text-[11px] font-semibold text-muted-foreground uppercase mb-1 block"
         >
-          {t('machines.machine', 'Machine')}
+          {t('exercises.presetEquipment.label', 'Equipment')}
         </Label>
-        <select
-          id={`machine-${sortableId}`}
-          className="h-8 w-full text-xs rounded-md border border-input bg-background px-2 py-1 text-foreground"
-          value={linkedMachineDeleted ? 'none' : (machineId ?? 'none')}
-          onChange={(e) => handleMachineChange(e.target.value)}
-        >
-          <option value="none">{t('machines.noMachine', 'No machine')}</option>
-          {machineOptions.map((machine) => (
-            <option key={machine.id} value={machine.id}>
-              {gymMachineTitle(machine)}
-            </option>
-          ))}
-        </select>
+        <PresetEquipmentPicker
+          id={`equipment-${sortableId}`}
+          options={machineOptions}
+          value={{
+            machineId: linkedMachineDeleted ? null : machineId,
+            text: ex.equipment_brand ?? null,
+          }}
+          linkedMachine={ex.machine ?? null}
+          onChange={handleEquipmentChange}
+        />
       </div>
     ) : null;
 
@@ -761,13 +773,15 @@ export const SortableExerciseItem = ({
           columns for any of these. */}
       {/* Cardio and timed exercises have no progression settings, but can
           still be done on a machine (#3990). */}
-      {machinePicker && isExpanded && (isCardio || modality === 'duration') && (
-        <div className="bg-muted/40 p-3 rounded-lg border border-border/50">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-2.5 items-end">
-            {machinePicker}
+      {equipmentPicker &&
+        isExpanded &&
+        (isCardio || modality === 'duration') && (
+          <div className="bg-muted/40 p-3 rounded-lg border border-border/50">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-2.5 items-end">
+              {equipmentPicker}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       {onExerciseFieldChange &&
         !isWorkoutPreset &&
@@ -1178,28 +1192,8 @@ export const SortableExerciseItem = ({
                 </select>
               </div>
 
-              {/* Equipment / Brand */}
-              <div>
-                <Label className="text-[11px] font-semibold text-muted-foreground uppercase mb-1 block">
-                  {t(
-                    'exercises.sortableExerciseItem.equipmentBrand',
-                    'Equipment / Brand'
-                  )}
-                </Label>
-                <Input
-                  type="text"
-                  className="h-8 text-xs bg-background"
-                  placeholder={t(
-                    'exercises.sortableExerciseItem.eGHammerStrength',
-                    'e.g. Hammer Strength'
-                  )}
-                  value={equipmentBrand}
-                  onChange={(e) => handleEquipmentChange(e.target.value)}
-                />
-              </div>
-
-              {/* Gym machine (#3990) */}
-              {machinePicker}
+              {/* Machine, fixed weights or own text (#3990) */}
+              {equipmentPicker}
 
               {/* Per-set ramp within one workout (not between sessions) */}
               {modality !== 'reps_only' && (
@@ -1246,11 +1240,11 @@ export const SortableExerciseItem = ({
         <CardioLog
           simplified={simplified}
           durationMinutes={cardioDuration as number | ''}
-          distance={cardioDistance as number | ''}
+          distance={cardioDistance}
           caloriesBurned={cardioCalories as number | ''}
           avgHeartRate={cardioHr as number | ''}
           rpe={cardioRpe as number | ''}
-          distanceUnit={distanceUnit}
+          distanceUnit={cardioDistanceUnit}
           onDurationChange={(v) =>
             handleCardioSetChange(
               'duration',
@@ -1259,8 +1253,10 @@ export const SortableExerciseItem = ({
           }
           onDistanceChange={(v) =>
             handleCardioSetChange(
-              'distance' as SetFieldKey,
-              v === '' ? null : Number(v)
+              'distance',
+              v === ''
+                ? null
+                : exerciseDistanceToKm(Number(v), cardioDistanceUnit)
             )
           }
           onCaloriesChange={(v) =>
@@ -1277,6 +1273,14 @@ export const SortableExerciseItem = ({
           }
           onRpeChange={(v) =>
             handleCardioSetChange('rpe', v === '' ? null : Number(v))
+          }
+          targetPace={targetPace}
+          targetRpe={targetRpe}
+          onTargetPaceChange={(v) =>
+            handleCardioSetChange('target_pace' as SetFieldKey, v)
+          }
+          onTargetRpeChange={(v) =>
+            handleCardioSetChange('target_rpe' as SetFieldKey, v)
           }
         />
       )}
@@ -1573,21 +1577,18 @@ export const SortableExerciseItem = ({
 
                 <div className="p-2.5 rounded-lg border border-border/50 bg-background space-y-1">
                   <span className="font-semibold text-foreground">
-                    {t(
-                      'exercises.sortableExerciseItem.equipmentBrand',
-                      'Equipment / Brand'
-                    )}
+                    {t('exercises.presetEquipment.label', 'Equipment')}
                   </span>
                   <p className="text-muted-foreground">
                     {t(
-                      'exercises.sortableExerciseItem.theMachineOrStationBranding',
-                      'The machine or station branding. Leverages vary drastically between manufacturers.'
+                      'exercises.presetEquipment.guide',
+                      'The machine or fixed weights you use, from your Equipment list, or your own text. Suggestions use only the weights saved for them.'
                     )}
                   </p>
                   <p className="text-primary italic">
                     {t(
-                      'exercises.sortableExerciseItem.examplesHammerStrengthLifeFitnessCable',
-                      'Examples: Hammer Strength, LifeFitness, Cable Stack, Dumbbell, Power Rack.'
+                      'exercises.presetEquipment.guideExamples',
+                      'Examples: R04 Chest press, Dumbbells rack 1, Red resistance band.'
                     )}
                   </p>
                 </div>

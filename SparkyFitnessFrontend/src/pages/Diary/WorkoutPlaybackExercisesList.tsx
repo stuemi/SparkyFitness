@@ -6,7 +6,8 @@ import {
   DEFAULT_DROP_SET_PERCENT,
   findDropSetBaseIndex,
   gymMachineTitle,
-  usesBarbell,
+  usesPlates,
+  ownDistanceUnit,
 } from '@workspace/shared';
 import type { WeightUnit } from '@/contexts/PreferencesContext';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -21,6 +22,8 @@ import AdaptiveSuggestionNotice from './AdaptiveSuggestionNotice';
 import ImageLightbox from '@/components/ImageLightbox';
 import { resolveFoodImageSrc } from '@/utils/foodImages';
 import { PlateCalculatorDialog } from '@/components/PlateCalculator/PlateCalculatorDialog';
+import { usePlateMachines } from '@/hooks/PlateInventory/usePlateInventory';
+import { useExerciseEquipmentLinks } from '@/hooks/ExerciseEquipmentLinks/useExerciseEquipmentLinks';
 import {
   filterValidExerciseImages,
   resolveExerciseImageSrc,
@@ -49,6 +52,8 @@ interface WorkoutPlaybackExercisesListProps {
   /** False hides a stored "try a variation?" prompt (the setting was turned off). */
   variationSuggestionsOn?: boolean;
   weightUnit: WeightUnit;
+  /** The account's distance unit, for cardio with no unit of its own. */
+  distanceUnit: 'km' | 'miles';
 }
 
 const WorkoutPlaybackExercisesList = ({
@@ -67,8 +72,12 @@ const WorkoutPlaybackExercisesList = ({
   onAdaptiveDeclined,
   variationSuggestionsOn = true,
   weightUnit,
+  distanceUnit,
 }: WorkoutPlaybackExercisesListProps) => {
   const { t } = useTranslation();
+  // A bar or plate-loaded machine linked to the exercise gets the calculator.
+  const plateMachines = usePlateMachines();
+  const { data: equipmentLinks } = useExerciseEquipmentLinks();
   const [expandedCompletedExercises, setExpandedCompletedExercises] = useState<
     Record<string, boolean>
   >({});
@@ -95,6 +104,11 @@ const WorkoutPlaybackExercisesList = ({
           : exercise.sets.some(
               (set) => set.duration != null && set.reps == null
             );
+        // Only cardio logs a distance next to its time.
+        const cardioDistanceUnit =
+          exercise.modality === 'duration_distance'
+            ? (ownDistanceUnit(exercise) ?? distanceUnit)
+            : null;
         const completedSets = exercise.sets.filter(
           (set) => set.completed
         ).length;
@@ -147,7 +161,7 @@ const WorkoutPlaybackExercisesList = ({
                   <h3 className="truncate text-sm font-medium">
                     {exercise.exercise_name}
                   </h3>
-                  {machine && (
+                  {machine ? (
                     <div className="flex items-center gap-2">
                       {machinePhoto && (
                         <button
@@ -186,7 +200,14 @@ const WorkoutPlaybackExercisesList = ({
                         {machine.notes ? ` · ${machine.notes}` : ''}
                       </p>
                     </div>
-                  )}
+                  ) : exercise.equipment_brand ? (
+                    <p
+                      className="truncate text-xs text-muted-foreground"
+                      data-testid="playback-exercise-equipment"
+                    >
+                      {exercise.equipment_brand}
+                    </p>
+                  ) : null}
                   <p className="text-[11px] text-muted-foreground">
                     {t(
                       'exercise.workoutPlaybackPage.sets',
@@ -279,7 +300,12 @@ const WorkoutPlaybackExercisesList = ({
                       </div>
                       {isTimedExercise ? (
                         <div className="flex justify-center px-3 sm:col-span-2">
-                          {t('workout.durationSec', 'Duration (s)')}
+                          {cardioDistanceUnit
+                            ? t(
+                                'exercise.workoutPlaybackPage.columnTimeDistance',
+                                'Time and distance'
+                              )
+                            : t('workout.durationSec', 'Duration (s)')}
                         </div>
                       ) : (
                         <>
@@ -320,6 +346,11 @@ const WorkoutPlaybackExercisesList = ({
                         reps={set.reps}
                         weight={set.weight}
                         duration={set.duration}
+                        distanceKm={set.distance}
+                        distanceUnit={cardioDistanceUnit}
+                        accountDistanceUnit={distanceUnit}
+                        planned={set.planned}
+                        rpe={set.rpe}
                         timerStartedAtMs={set.timer_started_at_ms ?? null}
                         restTime={set.rest_time}
                         notes={set.notes}
@@ -337,7 +368,14 @@ const WorkoutPlaybackExercisesList = ({
                         onRemoveSet={onRemoveSet}
                         canRemove={exercise.sets.length > 1}
                         weightUnit={weightUnit}
-                        canCalculatePlates={usesBarbell(exercise.equipment)}
+                        canCalculatePlates={usesPlates(
+                          exercise.equipment,
+                          exercise.machine,
+                          exercise.exercise_id
+                            ? equipmentLinks?.get(exercise.exercise_id)
+                            : null,
+                          plateMachines
+                        )}
                         onOpenPlateCalculator={setPlateTarget}
                       />
                     );
@@ -393,6 +431,8 @@ const WorkoutPlaybackExercisesList = ({
           weightKg={plateExercise?.sets[plateTarget.setIndex]?.weight}
           weightUnit={weightUnit}
           equipment={plateExercise?.equipment}
+          machine={plateExercise?.machine}
+          exerciseId={plateExercise?.exercise_id}
         />
       )}
       <ImageLightbox

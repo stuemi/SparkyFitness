@@ -1,3 +1,9 @@
+import {
+  withClient,
+  withTransaction,
+  type DatabaseClient,
+  type TransactionClient,
+} from '../db/clientScope.js';
 import type { PoolClient } from 'pg';
 import type {
   CustomMeasurementsResponse,
@@ -6,11 +12,35 @@ import type {
 } from '@workspace/shared';
 import { getClient } from '../db/poolManager.js';
 import { log } from '../config/logging.js';
+import { ValidationError } from '../utils/errors.js';
+import {
+  areSameScaleCustomUnits,
+  canonicalCustomStorageUnit,
+  convertCustomMeasurement,
+  isAllowedLockedCategoryUnit,
+  isConvertibleCustomUnit,
+  isUnitLockedCustomCategory,
+  isValidNumericMeasurementValue,
+  isWebCanonicalMetricAlias,
+} from '@workspace/shared';
 import foodRepository from './foodMisc.js';
 import preferenceRepository from './preferenceRepository.js';
+import {
+  CHECK_IN_SOURCES_SQL,
+  getCheckInSourcesWithClient,
+  getSourcePriorityWithClient,
+  lockCheckInSourcesWithClient,
+  recordCheckInSourcesWithClient,
+  recordSeenSourcesWithClient,
+  WEIGHT_SOURCE_SQL,
+  type CheckInSourceWrite,
+} from './measurementSourceRepository.js';
 // @ts-expect-error TS(7016): Could not find a declaration file for module 'pg-f... Remove this comment to see the full error message
 import format from 'pg-format';
 import {
+  canReplaceMeasurement,
+  isUserOriginatedSource,
+  measurementSourceKey,
   resolveBackgroundStepCalories,
   isDayString,
   isValidTimeZone,
@@ -88,9 +118,132 @@ const CHECK_IN_COLUMN_TYPES: Record<string, string> = {
   muscle_mass_kg: 'numeric',
   bone_mass_kg: 'numeric',
   body_water_percentage: 'numeric',
+  body_water_mass_kg: 'numeric',
   bmr: 'numeric',
   resting_heart_rate: 'integer',
 };
+// Read for the exact day only, never carried forward from an earlier one.
+const EXACT_DAY_CHECK_IN_COLUMNS = new Set(['steps', 'bmr']);
+// For each column, the row getLatestCheckInMeasurementsOnOrBeforeDate takes its
+// value from, so the source it reports belongs to that value. Same conditions
+// as the subselects there; `$1` is the user and `$2` the day.
+const LATEST_CHECK_IN_ROWS_SQL = ALLOWED_CHECK_IN_COLUMNS.map(
+  (column) =>
+    `('${column}', (SELECT id FROM check_in_measurements WHERE user_id = $1 AND entry_date ${EXACT_DAY_CHECK_IN_COLUMNS.has(column) ? '=' : '<='} $2 AND ${column} IS NOT NULL${column === 'steps' ? '' : ` AND ${column} > 0`} ORDER BY entry_date DESC LIMIT 1))`
+).join(', ');
+
+// Match PostgreSQL NUMERIC(5, 2) rounding, including decimal ties, without
+// rounding the incoming percentage used to calculate the original mass.
+const storedWaterPercentage = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 2,
+});
+
+// A percentage can arrive before the day's first weight. Estimate once under
+// the check-in lock. Older rows that already had a weight but no known mass
+// have no reliable pairing, so a weight edit must leave those alone.
+function massFromFirstWeight(
+  previous: Record<string, unknown> | undefined,
+  weight: unknown
+): number | undefined {
+  if (
+    previous?.weight !== null ||
+    previous.body_water_mass_kg !== null ||
+    previous.body_water_percentage === null ||
+    previous.body_water_percentage === undefined ||
+    !(Number(weight) > 0)
+  )
+    return undefined;
+  return (Number(previous.body_water_percentage) * Number(weight)) / 100;
+}
+
+/**
+ * The mass belongs to the water reading, never to a later weight edit. An unchanged
+ * percentage echoed by a manual form is still the old reading. Prefer a
+ * weight supplied with the reading. Otherwise estimate the mass once from
+ * the weight this day will keep, while the check-in lock is held.
+ */
+function waterMassForReading(
+  reading: Record<string, unknown>,
+  source: string,
+  previous?: Record<string, unknown>,
+  previousSource?: string,
+  dailyWeight: unknown = reading.weight === undefined
+    ? previous?.weight
+    : reading.weight
+): number | null {
+  const percentage = reading.body_water_percentage;
+  if (percentage === null || percentage === undefined) return null;
+  if (
+    isUserOriginatedSource(source) &&
+    previous?.body_water_percentage !== null &&
+    previous?.body_water_percentage !== undefined &&
+    Number(previous.body_water_percentage) === Number(percentage)
+  ) {
+    return previous.body_water_mass_kg === null ||
+      previous.body_water_mass_kg === undefined
+      ? (massFromFirstWeight(previous, dailyWeight) ?? null)
+      : Number(previous.body_water_mass_kg);
+  }
+  // Without a paired weight or a reading ID, a repeat of the same provider's
+  // percentage is indistinguishable from a retry. Keep the known conversion
+  // even if a manual edit has changed the day's weight in the meantime.
+  if (
+    reading.weight === undefined &&
+    previous?.body_water_mass_kg !== undefined &&
+    previous.body_water_mass_kg !== null &&
+    previous.body_water_percentage !== undefined &&
+    previous.body_water_percentage !== null &&
+    previousSource &&
+    measurementSourceKey(previousSource) === measurementSourceKey(source) &&
+    storedWaterPercentage.format(Number(previous.body_water_percentage)) ===
+      storedWaterPercentage.format(Number(percentage))
+  ) {
+    return Number(previous.body_water_mass_kg);
+  }
+  // An explicit clear must not reuse the weight being removed.
+  const weight = Number(
+    reading.weight === undefined ? dailyWeight : reading.weight
+  );
+  return weight > 0 ? (Number(percentage) * weight) / 100 : null;
+}
+
+/**
+ * The source rows for values just written to one check-in. A form saves every
+ * field it shows, so a value the person did not change keeps the source it had:
+ * only what they typed becomes theirs. A cleared value loses its source.
+ */
+function checkInSourceWrites(
+  checkInId: string,
+  before: Record<string, unknown> | undefined,
+  written: Record<string, unknown>,
+  sourceOf: (field: string) => string,
+  suppliedWaterMass = false
+): CheckInSourceWrite[] {
+  return Object.entries(written).flatMap(
+    ([field, value]): CheckInSourceWrite[] => {
+      // Mass always follows the percentage's source and ranking.
+      if (field === 'body_water_mass_kg') return [];
+      if (value === null || value === undefined) {
+        return [{ checkInId, field, source: null }];
+      }
+      const previous = before?.[field];
+      const unchanged =
+        previous !== null &&
+        previous !== undefined &&
+        Number(previous) === Number(value);
+      // An explicitly supplied mass can change even at the same percentage.
+      // Filling an estimate on a form echo does not change the water source.
+      const changedMass =
+        suppliedWaterMass &&
+        field === 'body_water_percentage' &&
+        written.body_water_mass_kg !== before?.body_water_mass_kg;
+      const source = sourceOf(field);
+      if (unchanged && !changedMass && isUserOriginatedSource(source))
+        return [];
+      return [{ checkInId, field, source }];
+    }
+  );
+}
 // Tolerance in milliliters for matching historical manual records with incoming sync data
 const WATER_ADOPTION_TOLERANCE_ML = 5;
 
@@ -102,10 +255,14 @@ async function upsertStepData(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   value: any,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  date: any
+  date: any,
+  source: string
 ) {
   const client = await getClient(actingUserId); // User-specific operation, using actingUserId for RLS context
   try {
+    await client.query('BEGIN');
+    // The total read below must still be current when the source is credited.
+    await lockCheckInSourcesWithClient(client, userId);
     const existingRecord = await client.query(
       'SELECT * FROM check_in_measurements WHERE user_id = $1 AND entry_date = $2',
       [userId, date]
@@ -136,7 +293,23 @@ async function upsertStepData(
       );
       result = insertResult.rows[0];
     }
+    // The source is whoever reported the total that was kept.
+    const previous = existingRecord.rows[0]?.steps;
+    const keptTotal =
+      Number(result?.steps) === Number(value) &&
+      (previous === null ||
+        previous === undefined ||
+        Number(value) > Number(previous));
+    if (keptTotal) {
+      await recordCheckInSourcesWithClient(client, userId, [
+        { checkInId: result.id, field: 'steps', source },
+      ]);
+    }
+    await client.query('COMMIT');
     return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
   } finally {
     client.release();
   }
@@ -347,115 +520,255 @@ async function deleteWaterIntake(id: any, userId: any) {
     client.release();
   }
 }
+/** The check-in upsert inside a transaction the caller has begun. */
+async function upsertCheckInMeasurementsWithClient(
+  client: PoolClient,
+  userId: string,
+  actingUserId: string,
+  entryDate: string,
+  measurements: DatabaseCheckInMeasurementsMutator,
+  source: string
+) {
+  let query;
+  let values;
+  // Filter out 'id' from measurements to prevent it from being upserted into numeric columns
+  const filteredMeasurements: Record<string, unknown> = { ...measurements };
+  delete filteredMeasurements.id;
+  // SECURITY: Whitelist allowed measurement columns to prevent SQL injection via dynamic keys
+  const allowedKeys = Object.keys(filteredMeasurements).filter((key) => {
+    if (!ALLOWED_CHECK_IN_COLUMNS.includes(key)) {
+      console.warn(`Attempted to upsert unauthorized measurement key: ${key}`);
+      return false;
+    }
+    return true;
+  });
+  if (allowedKeys.length === 0) {
+    // If no measurements are provided, and no existing record, there's nothing to do.
+    // If there's an existing record, we don't update it if no new measurements are provided.
+    return null; // Return null if no measurements to update/insert
+  }
+  // Ranked or not: the day read below decides which values keep their
+  // source, so it must still be current when the write lands.
+  await lockCheckInSourcesWithClient(client, userId);
+  const priority = await getSourcePriorityWithClient(client, userId);
+  if (allowedKeys.some((key) => key !== 'steps')) {
+    await recordSeenSourcesWithClient(client, userId, [source]);
+  }
+  const existingRecord = await client.query(
+    'SELECT * FROM check_in_measurements WHERE user_id = $1 AND entry_date = $2',
+    [userId, entryDate]
+  );
+  const existing = existingRecord.rows[0];
+  // With a source ranking, a value a higher source wrote stays; the other
+  // fields of this write still land.
+  let measurementKeys = allowedKeys;
+  const providerWater =
+    allowedKeys.includes('body_water_percentage') &&
+    !isUserOriginatedSource(source);
+  const sources =
+    existing && (priority.length > 0 || providerWater)
+      ? (await getCheckInSourcesWithClient(client, [existing.id])).get(
+          existing.id
+        )
+      : undefined;
+  if (existing && priority.length > 0) {
+    measurementKeys = allowedKeys.filter(
+      (key) =>
+        existing[key] === null ||
+        existing[key] === undefined ||
+        canReplaceMeasurement(priority, sources?.[key], source)
+    );
+    if (measurementKeys.length === 0) {
+      return existing;
+    }
+  }
+  const mass = measurementKeys.includes('body_water_percentage')
+    ? waterMassForReading(
+        filteredMeasurements,
+        source,
+        existing,
+        sources?.body_water_percentage
+      )
+    : massFromFirstWeight(existing, filteredMeasurements.weight);
+  if (mass !== undefined) {
+    filteredMeasurements.body_water_mass_kg = mass;
+    measurementKeys.push('body_water_mass_kg');
+  }
+  if (existing) {
+    const id = existing.id;
+    const fields = measurementKeys
+      .map((key, index) => `${key} = $${index + 1}`)
+      .join(', ');
+    // Add updated_by_user_id to update query
+    query = `UPDATE check_in_measurements SET ${fields}, updated_at = now(), updated_by_user_id = $${measurementKeys.length + 1} WHERE id = $${measurementKeys.length + 2} RETURNING *`;
+    values = [
+      ...measurementKeys.map((key) => filteredMeasurements[key]),
+      actingUserId,
+      id,
+    ];
+  } else {
+    // Add updated_by_user_id to insert query
+    const cols = [
+      'user_id',
+      'entry_date',
+      ...measurementKeys,
+      'created_by_user_id',
+      'updated_by_user_id',
+      'created_at',
+      'updated_at',
+    ];
+    const placeholders = cols.map((_, index) => `$${index + 1}`).join(', ');
+    values = [
+      userId,
+      entryDate,
+      ...measurementKeys.map((key) => filteredMeasurements[key]),
+      actingUserId,
+      actingUserId,
+      new Date().toISOString(),
+      new Date().toISOString(),
+    ];
+    // A concurrent write may have created the day since the lookup; update
+    // it the same way the branch above would instead of failing on the key.
+    const conflictUpdates = measurementKeys
+      .map((key) => `${key} = EXCLUDED.${key}`)
+      .join(', ');
+    query = `INSERT INTO check_in_measurements (${cols.join(', ')}) VALUES (${placeholders})
+        ON CONFLICT (user_id, entry_date) DO UPDATE
+        SET ${conflictUpdates}, updated_at = now(), updated_by_user_id = EXCLUDED.updated_by_user_id
+        RETURNING *`;
+  }
+  const result = await client.query(query, values);
+  // Row-level security hides a row the actor may read but not change, so the
+  // update matches nothing instead of failing.
+  if (existing && result.rowCount === 0) {
+    throw Object.assign(new Error('Not allowed to change this check-in.'), {
+      code: '42501',
+      statusCode: 403,
+    });
+  }
+  const row = result.rows[0];
+  if (row) {
+    await recordCheckInSourcesWithClient(
+      client,
+      userId,
+      checkInSourceWrites(
+        row.id,
+        existing,
+        Object.fromEntries(
+          measurementKeys.map((key) => [key, filteredMeasurements[key]])
+        ),
+        () => source
+      )
+    );
+  }
+  return row;
+}
 async function upsertCheckInMeasurements(
   userId: string,
   actingUserId: string,
   entryDate: string,
-  measurements: DatabaseCheckInMeasurementsMutator
+  measurements: DatabaseCheckInMeasurementsMutator,
+  source: string
 ) {
   const client = await getClient(actingUserId); // User-specific operation, using actingUserId for RLS context
   try {
-    let query;
-    let values;
-    // Filter out 'id' from measurements to prevent it from being upserted into numeric columns
-    const filteredMeasurements: Record<string, unknown> = { ...measurements };
-    delete filteredMeasurements.id;
-    // SECURITY: Whitelist allowed measurement columns to prevent SQL injection via dynamic keys
-    const measurementKeys = Object.keys(filteredMeasurements).filter((key) => {
-      if (!ALLOWED_CHECK_IN_COLUMNS.includes(key)) {
-        console.warn(
-          `Attempted to upsert unauthorized measurement key: ${key}`
-        );
-        return false;
-      }
-      return true;
-    });
-    if (measurementKeys.length === 0) {
-      // If no measurements are provided, and no existing record, there's nothing to do.
-      // If there's an existing record, we don't update it if no new measurements are provided.
-      return null; // Return null if no measurements to update/insert
-    }
-    const existingRecord = await client.query(
-      'SELECT * FROM check_in_measurements WHERE user_id = $1 AND entry_date = $2',
-      [userId, entryDate]
+    await client.query('BEGIN');
+    const row = await upsertCheckInMeasurementsWithClient(
+      client,
+      userId,
+      actingUserId,
+      entryDate,
+      measurements,
+      source
     );
-    if (existingRecord.rows.length > 0) {
-      const id = existingRecord.rows[0].id;
-      const fields = measurementKeys
-        .map((key, index) => `${key} = $${index + 1}`)
-        .join(', ');
-      // Add updated_by_user_id to update query
-      query = `UPDATE check_in_measurements SET ${fields}, updated_at = now(), updated_by_user_id = $${measurementKeys.length + 1} WHERE id = $${measurementKeys.length + 2} RETURNING *`;
-      values = [
-        ...measurementKeys.map((key) => filteredMeasurements[key]),
-        actingUserId,
-        id,
-      ];
-    } else {
-      // Add updated_by_user_id to insert query
-      const cols = [
-        'user_id',
-        'entry_date',
-        ...measurementKeys,
-        'created_by_user_id',
-        'updated_by_user_id',
-        'created_at',
-        'updated_at',
-      ];
-      const placeholders = cols.map((_, index) => `$${index + 1}`).join(', ');
-      values = [
-        userId,
-        entryDate,
-        ...measurementKeys.map((key) => filteredMeasurements[key]),
-        actingUserId,
-        actingUserId,
-        new Date().toISOString(),
-        new Date().toISOString(),
-      ];
-      // A concurrent write may have created the day since the lookup; update
-      // it the same way the branch above would instead of failing on the key.
-      const conflictUpdates = measurementKeys
-        .map((key) => `${key} = EXCLUDED.${key}`)
-        .join(', ');
-      query = `INSERT INTO check_in_measurements (${cols.join(', ')}) VALUES (${placeholders})
-        ON CONFLICT (user_id, entry_date) DO UPDATE
-        SET ${conflictUpdates}, updated_at = now(), updated_by_user_id = EXCLUDED.updated_by_user_id
-        RETURNING *`;
-    }
-    const result = await client.query(query, values);
-    // Row-level security hides a row the actor may read but not change, so the
-    // update matches nothing instead of failing.
-    if (existingRecord.rows.length > 0 && result.rowCount === 0) {
-      throw Object.assign(new Error('Not allowed to change this check-in.'), {
-        code: '42501',
-        statusCode: 403,
-      });
-    }
-    return result.rows[0];
+    await client.query('COMMIT');
+    return row;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
   } finally {
     client.release();
   }
 }
+/** One record of a check-in batch. */
+export interface CheckInWrite {
+  entryDate: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  measurements: Record<string, any>;
+  source: string;
+  /** Water mass in kg supplied directly or derived from a matched weight. */
+  bodyWaterMassKg?: number;
+  /**
+   * Values that depend on the day's weight, worked out under the write's lock
+   * from the weight the day will keep (undefined when it has none). Null when
+   * they can't be; the record then writes nothing.
+   */
+  fromWeight?: (weight: number | undefined) => Record<string, number> | null;
+}
+
+/**
+ * The weight each day with a `fromWeight` record will keep: the stored one,
+ * then the batch's in order, as the write itself decides. Read under the lock.
+ */
+async function getKeptWeightsWithClient(
+  client: PoolClient,
+  userId: string,
+  entries: CheckInWrite[],
+  priority: string[]
+): Promise<Map<string, { weight: number; source: string | null }>> {
+  const kept = new Map<string, { weight: number; source: string | null }>();
+  const dates = new Set(
+    entries.filter((entry) => entry.fromWeight).map((entry) => entry.entryDate)
+  );
+  if (dates.size === 0) return kept;
+  const stored = await client.query<{
+    entry_date: string;
+    weight: string;
+    source: string | null;
+  }>(
+    `SELECT entry_date, weight, ${WEIGHT_SOURCE_SQL}
+     FROM check_in_measurements
+     WHERE user_id = $1 AND entry_date = ANY($2::date[]) AND weight > 0`,
+    [userId, [...dates]]
+  );
+  for (const row of stored.rows) {
+    kept.set(String(row.entry_date), {
+      weight: Number(row.weight),
+      source: row.source,
+    });
+  }
+  for (const { entryDate, measurements, source } of entries) {
+    const weight = Number(measurements?.weight);
+    if (!dates.has(entryDate) || !(weight > 0)) continue;
+    const current = kept.get(entryDate);
+    if (!current || canReplaceMeasurement(priority, current.source, source)) {
+      kept.set(entryDate, { weight, source });
+    }
+  }
+  return kept;
+}
+
 /**
  * Batch counterpart of upsertCheckInMeasurements/upsertStepData for health-data
  * ingestion: one client + one transaction for the whole batch instead of one
  * client per record. Same-date measurement objects are merged with
- * later-entry-wins-per-column semantics, matching the net effect of today's
- * sequential per-record upserts. Identity handling mirrors the per-record
+ * the highest step total and the last eligible value for other fields.
+ * This matches sequential per-record upserts. Identity handling mirrors the per-record
  * functions: getClient(actingUserId) for RLS context, rows target userId, and
  * actingUserId stamps the audit columns.
  *
  * Returns the written DB row for each input entry (same-date entries share
  * their merged row; entries with no allowed columns get null, matching
- * upsertCheckInMeasurements).
+ * upsertCheckInMeasurements). With a source ranking, an entry whose values all
+ * lost to a higher source also gets null; `steps` stays max-wins and is never
+ * ranked.
  */
 async function bulkUpsertCheckInMeasurements(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   userId: any,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   actingUserId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  entries: Array<{ entryDate: string; measurements: any }>
+  entries: CheckInWrite[]
 ) {
   if (!entries || entries.length === 0) {
     return [];
@@ -463,14 +776,34 @@ async function bulkUpsertCheckInMeasurements(
   const client = await getClient(actingUserId); // User-specific operation, using actingUserId for RLS context
   try {
     await client.query('BEGIN');
-    // Merge measurements per date (later record wins per column), whitelisting
+    // Ranked or not: the day read below decides which values keep their
+    // source, so it must still be current when the write lands.
+    await lockCheckInSourcesWithClient(client, userId);
+    const priority = await getSourcePriorityWithClient(client, userId);
+    const keptWeights = await getKeptWeightsWithClient(
+      client,
+      userId,
+      entries,
+      priority
+    );
+    // Merge measurements per date, whitelisting
     // columns exactly as upsertCheckInMeasurements does.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const mergedByDate = new Map<string, Record<string, any>>();
-    for (const { entryDate, measurements } of entries) {
-      const filteredMeasurements = { ...measurements };
+    const sourcesByDate = new Map<string, Record<string, string>>();
+    const waterByDate = new Map<string, CheckInWrite>();
+    // The fields each entry brought that no higher source has won (so far).
+    const standingFields = entries.map(() => new Set<string>());
+    const seenSources = new Set<string>();
+    for (const [index, entry] of entries.entries()) {
+      const { entryDate, measurements, source, fromWeight } = entry;
+      const filteredMeasurements = {
+        ...measurements,
+        ...fromWeight?.(keptWeights.get(entryDate)?.weight),
+      };
       delete filteredMeasurements.id;
       const merged = mergedByDate.get(entryDate) ?? {};
+      const sources = sourcesByDate.get(entryDate) ?? {};
       for (const key of Object.keys(filteredMeasurements)) {
         if (!ALLOWED_CHECK_IN_COLUMNS.includes(key)) {
           console.warn(
@@ -478,13 +811,53 @@ async function bulkUpsertCheckInMeasurements(
           );
           continue;
         }
+        if (key !== 'steps') seenSources.add(source);
+        if (
+          key !== 'steps' &&
+          key in merged &&
+          !canReplaceMeasurement(priority, sources[key], source)
+        ) {
+          continue;
+        }
+        // A higher source displaces the earlier entries' values for the day,
+        // which then no longer count as written for them. A same-rank source
+        // only follows them, as the last write always has.
+        if (
+          key !== 'steps' &&
+          key in merged &&
+          priority.length > 0 &&
+          !canReplaceMeasurement(priority, source, sources[key])
+        ) {
+          for (let earlier = 0; earlier < index; earlier++) {
+            if (entries[earlier].entryDate === entryDate) {
+              standingFields[earlier].delete(key);
+            }
+          }
+        }
+        standingFields[index].add(key);
+        // Match sequential GREATEST updates, including keeping the first
+        // source on a tie. Each valid step entry still gets the merged row.
+        if (
+          key === 'steps' &&
+          merged.steps !== undefined &&
+          merged.steps !== null &&
+          (filteredMeasurements.steps === undefined ||
+            filteredMeasurements.steps === null ||
+            Number(filteredMeasurements.steps) <= Number(merged.steps))
+        ) {
+          continue;
+        }
+        if (key === 'body_water_percentage') waterByDate.set(entryDate, entry);
         merged[key] = filteredMeasurements[key];
+        sources[key] = source;
       }
       mergedByDate.set(entryDate, merged);
+      sourcesByDate.set(entryDate, sources);
     }
-    const writableDates = [...mergedByDate.keys()].filter(
-      (date) => Object.keys(mergedByDate.get(date)!).length > 0
-    );
+    await recordSeenSourcesWithClient(client, userId, seenSources);
+    const hasMeasurements = (date: string) =>
+      Object.keys(mergedByDate.get(date)!).length > 0;
+    let writableDates = [...mergedByDate.keys()].filter(hasMeasurements);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const writtenByDate = new Map<string, any>();
     if (writableDates.length > 0) {
@@ -498,6 +871,82 @@ async function bulkUpsertCheckInMeasurements(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         existing.rows.map((row: any) => [String(row.entry_date), row])
       );
+      // Unranked syncs also need the previous water source to detect replays.
+      const sourceIds: string[] = [];
+      for (const [date, row] of existingByDate) {
+        if (
+          priority.length > 0 ||
+          (waterByDate.has(date) && row.body_water_mass_kg !== null)
+        ) {
+          sourceIds.push(row.id);
+        }
+      }
+      const recorded = await getCheckInSourcesWithClient(client, sourceIds);
+      if (priority.length > 0) {
+        for (const [date, row] of existingByDate) {
+          const merged = mergedByDate.get(date);
+          for (const key of Object.keys(merged ?? {})) {
+            if (
+              key === 'steps' ||
+              row[key] === null ||
+              row[key] === undefined ||
+              canReplaceMeasurement(
+                priority,
+                recorded.get(row.id)?.[key],
+                sourcesByDate.get(date)?.[key]
+              )
+            ) {
+              continue;
+            }
+            delete merged![key];
+            entries.forEach((entry, index) => {
+              if (entry.entryDate === date) standingFields[index].delete(key);
+            });
+          }
+        }
+        writableDates = writableDates.filter(hasMeasurements);
+      }
+      // Apply this only after ranking. If only the weight wins, use the
+      // stored percentage, never a rejected water reading.
+      for (const date of writableDates) {
+        const values = mergedByDate.get(date)!;
+        const previous = existingByDate.get(date);
+        const reading = waterByDate.get(date);
+        if (!reading || values.body_water_percentage === undefined) {
+          const estimate = massFromFirstWeight(previous, values.weight);
+          if (estimate !== undefined) values.body_water_mass_kg = estimate;
+          continue;
+        }
+        if (values.body_water_percentage === null) continue;
+        values.body_water_mass_kg =
+          reading.bodyWaterMassKg ??
+          waterMassForReading(
+            reading.measurements,
+            reading.source,
+            previous,
+            recorded.get(previous?.id)?.body_water_percentage,
+            values.weight
+          );
+      }
+      // A new percentage without a usable weight clears a stale mass.
+      // Weight-only batches can supply an estimate with no percentage column.
+      const mergeColumn = (
+        column: string,
+        incoming: string,
+        columns: string[]
+      ) => {
+        if (column === 'steps')
+          return `steps = GREATEST(${incoming}.steps, cm.steps)`;
+        if (
+          column === 'body_water_mass_kg' &&
+          columns.includes('body_water_percentage')
+        ) {
+          return `body_water_mass_kg = CASE WHEN ${incoming}.body_water_percentage IS NULL
+            AND ${incoming}.body_water_mass_kg IS NULL
+            THEN cm.body_water_mass_kg ELSE ${incoming}.body_water_mass_kg END`;
+        }
+        return `${column} = COALESCE(${incoming}.${column}, cm.${column})`;
+      };
       const updateDates = writableDates.filter((date) =>
         existingByDate.has(date)
       );
@@ -518,11 +967,7 @@ async function bulkUpsertCheckInMeasurements(
           ),
         ];
         const setClauses = updateColumns
-          .map((column) =>
-            column === 'steps'
-              ? 'steps = GREATEST(u.steps, cm.steps)'
-              : `${column} = COALESCE(u.${column}, cm.${column})`
-          )
+          .map((column) => mergeColumn(column, 'u', updateColumns))
           .join(', ');
         const unnestParams = updateColumns
           .map(
@@ -569,11 +1014,7 @@ async function bulkUpsertCheckInMeasurements(
         // A concurrent write may have created a day since the lookup; merge
         // into it exactly as the batch UPDATE above does.
         const conflictUpdates = insertColumns
-          .map((column) =>
-            column === 'steps'
-              ? 'steps = GREATEST(EXCLUDED.steps, cm.steps)'
-              : `${column} = COALESCE(EXCLUDED.${column}, cm.${column})`
-          )
+          .map((column) => mergeColumn(column, 'EXCLUDED', insertColumns))
           .join(', ');
         const insertResult = await client.query(
           format(
@@ -589,9 +1030,34 @@ async function bulkUpsertCheckInMeasurements(
           writtenByDate.set(String(row.entry_date), row);
         }
       }
+      const sourceWrites = updateDates.concat(insertDates).flatMap((date) => {
+        const row = writtenByDate.get(date);
+        if (!row) return [];
+        const before = existingByDate.get(date);
+        const written = { ...mergedByDate.get(date) };
+        // The source of steps is whoever reported the total that was kept.
+        if (
+          Number(row.steps) !== Number(written.steps) ||
+          (before?.steps ?? -1) >= Number(written.steps)
+        ) {
+          delete written.steps;
+        }
+        return checkInSourceWrites(
+          row.id,
+          before,
+          written,
+          (field) => sourcesByDate.get(date)![field],
+          waterByDate.get(date)?.bodyWaterMassKg !== undefined
+        );
+      });
+      await recordCheckInSourcesWithClient(client, userId, sourceWrites);
     }
     await client.query('COMMIT');
-    return entries.map(({ entryDate }) => writtenByDate.get(entryDate) ?? null);
+    return entries.map(({ entryDate }, index) =>
+      standingFields[index].size > 0
+        ? (writtenByDate.get(entryDate) ?? null)
+        : null
+    );
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -650,7 +1116,12 @@ async function getLatestCheckInMeasurementsOnOrBeforeDate(
          le.created_at,
          le.updated_at,
          le.created_by_user_id,
-         le.updated_by_user_id
+         le.updated_by_user_id,
+         (SELECT jsonb_object_agg(s.field, s.source)
+          FROM (VALUES ${LATEST_CHECK_IN_ROWS_SQL}) AS latest(field, row_id)
+          JOIN check_in_measurement_sources s
+            ON s.check_in_measurement_id = latest.row_id AND s.field = latest.field
+         ) AS sources
        FROM (SELECT 1) AS dummy
        LEFT JOIN latest_entry le ON TRUE`,
       [userId, date]
@@ -700,78 +1171,84 @@ async function getExternalBmrForDate(
   }
 }
 async function updateCheckInMeasurements(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  userId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  actingUserId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  entryDate: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  updateData: any
+  userId: string,
+  actingUserId: string,
+  entryDate: string,
+  updateData: DatabaseCheckInMeasurementsMutator,
+  source: string,
+  id: string
 ) {
-  log(
-    'info',
-    `[measurementRepository] updateCheckInMeasurements called with: userId=${userId}, actingUserId=${actingUserId}, entryDate=${entryDate}, fields=${Object.keys(updateData).join(',')}`
+  const fields = Object.entries(updateData).filter(([key]) =>
+    ALLOWED_CHECK_IN_COLUMNS.includes(key)
   );
-  const client = await getClient(actingUserId); // User-specific operation, using actingUserId for RLS context
-  try {
-    const fieldsToUpdate = Object.keys(updateData)
-      .filter((key) => ALLOWED_CHECK_IN_COLUMNS.includes(key))
-      .map((key, index) => `${key} = $${index + 1}`);
-    if (fieldsToUpdate.length === 0) {
-      log(
-        'warn',
-        `[measurementRepository] No valid fields to update for check-in measurement userId: ${userId}, entryDate: ${entryDate}`
+  if (!fields.length) return null;
+
+  return withTransaction(
+    { targetUserId: userId, actorUserId: actingUserId },
+    async (client) => {
+      // Sync also takes the owner lock before reading the day's values. A row
+      // deleted and recreated on this date must never inherit the old edit.
+      await lockCheckInSourcesWithClient(client, userId);
+      const identity = [userId, entryDate, id];
+      const where = 'user_id = $1 AND entry_date = $2 AND id = $3';
+      const before = await client.query(
+        `SELECT * FROM check_in_measurements WHERE ${where} FOR UPDATE`,
+        identity
       );
-      return null;
+      if (!before.rows[0]) return null;
+
+      const mass = fields.some(([key]) => key === 'body_water_percentage')
+        ? waterMassForReading(updateData, source, before.rows[0])
+        : massFromFirstWeight(before.rows[0], updateData.weight);
+      if (mass !== undefined) fields.push(['body_water_mass_kg', mass]);
+      const assignments = fields.map(([key], i) => `${key} = $${i + 5}`);
+      const result = await client.query(
+        `UPDATE check_in_measurements
+       SET ${assignments.join(', ')}, updated_at = now(), updated_by_user_id = $4
+       WHERE ${where}
+       RETURNING *`,
+        [...identity, actingUserId, ...fields.map(([, value]) => value)]
+      );
+      const row = result.rows[0];
+      if (!row) return null;
+      await recordCheckInSourcesWithClient(
+        client,
+        userId,
+        checkInSourceWrites(
+          row.id,
+          before.rows[0],
+          Object.fromEntries(fields),
+          () => source
+        )
+      );
+      return row;
     }
-    // Correctly construct the values array: first the values for the SET clause, then actingUserId (for audit), then userId, then entryDate
-    const updateValues = Object.keys(updateData)
-      .filter((key) => ALLOWED_CHECK_IN_COLUMNS.includes(key))
-      .map((key) => updateData[key]);
-    const values = [...updateValues, actingUserId, userId, entryDate];
-    // Add updated_by_user_id to update query
-    const query = `
-      UPDATE check_in_measurements
-      SET ${fieldsToUpdate.join(', ')}, updated_at = now(), updated_by_user_id = $${fieldsToUpdate.length + 1}
-      WHERE user_id = $${fieldsToUpdate.length + 2} AND entry_date = $${fieldsToUpdate.length + 3}
-      RETURNING *`;
-    const result = await client.query(query, values);
-    if (result.rows[0]) {
-      log(
-        'info',
-        `[measurementRepository] Successfully updated check-in measurement for userId: ${userId}, entryDate: ${entryDate}`
-      );
-    } else {
-      log(
-        'warn',
-        `[measurementRepository] No rows updated for check-in measurement userId: ${userId}, entryDate: ${entryDate}`
-      );
-    }
-    return result.rows[0];
-  } finally {
-    client.release();
-  }
+  );
 }
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function deleteCheckInMeasurements(id: any, userId: any) {
-  const client = await getClient(userId); // User-specific operation
-  try {
-    const result = await client.query(
-      'DELETE FROM check_in_measurements WHERE id = $1 AND user_id = $2 RETURNING id',
-      [id, userId]
-    );
-    return result.rowCount > 0;
-  } finally {
-    client.release();
-  }
+
+async function deleteCheckInMeasurements(
+  id: string,
+  userId: string,
+  actingUserId: string
+) {
+  return withTransaction(
+    { targetUserId: userId, actorUserId: actingUserId },
+    async (client) => {
+      await lockCheckInSourcesWithClient(client, userId);
+      const result = await client.query(
+        'DELETE FROM check_in_measurements WHERE id = $1 AND user_id = $2 RETURNING id',
+        [id, userId]
+      );
+      return result.rows.length > 0;
+    }
+  );
 }
 async function getCustomCategories(userId: string) {
   const client = await getClient(userId); // User-specific operation
   try {
     const result = await client.query(
       `SELECT id, name, display_name, frequency, measurement_type, data_type,
-              is_routine, routine_group, notes, schedule_type,
+              is_archived, is_routine, routine_group, notes, schedule_type,
               schedule_days_of_week, schedule_interval_days,
               schedule_start_date::TEXT AS schedule_start_date,
               reminder_times
@@ -790,6 +1267,7 @@ interface CustomCategoryRow {
   frequency: string;
   measurement_type: string;
   data_type: string | null;
+  is_archived?: boolean;
   is_routine?: boolean;
   routine_group?: string | null;
   notes?: string | null;
@@ -808,7 +1286,7 @@ export interface CreateCustomCategoryData extends DatabaseCustomCategoriesMutato
 
 export type UpdateCustomCategoryData = DatabaseCustomCategoriesMutator;
 
-const ROUTINE_COLUMNS = [
+const OPTIONAL_CATEGORY_COLUMNS = [
   'is_routine',
   'routine_group',
   'notes',
@@ -817,23 +1295,34 @@ const ROUTINE_COLUMNS = [
   'schedule_interval_days',
   'schedule_start_date',
   'reminder_times',
+  'is_archived',
 ] as const;
 
-async function createCustomCategory(categoryData: CreateCustomCategoryData) {
-  const client = await getClient(
-    categoryData.created_by_user_id ?? categoryData.user_id
-  ); // User-specific operation, using created_by_user_id for RLS context
-  try {
-    // One category per user and name. A concurrent create of the same name
-    // waits for the first and then gets that category, with its settings, so a
-    // caller never applies its own defaults to a category someone else made.
-    const columns =
-      'id, name, display_name, frequency, measurement_type, data_type, ' +
-      'is_routine, routine_group, notes, schedule_type, schedule_days_of_week, ' +
-      'schedule_interval_days, schedule_start_date::TEXT AS schedule_start_date, ' +
-      'reminder_times';
-    const result = await client.query(
-      `INSERT INTO custom_categories (
+async function createCustomCategoryWithClient(
+  client: PoolClient,
+  categoryData: CreateCustomCategoryData
+) {
+  if (
+    isUnitLockedCustomCategory(categoryData.name) &&
+    !isAllowedLockedCategoryUnit(
+      categoryData.name,
+      categoryData.measurement_type ?? ''
+    )
+  ) {
+    throw new ValidationError(
+      `Cannot create "${categoryData.name}" with unit "${categoryData.measurement_type ?? ''}" because its stored unit must be Celsius (°C).`
+    );
+  }
+  // One category per user and name. A concurrent create of the same name
+  // waits for the first and then gets that category, with its settings, so a
+  // caller never applies its own defaults to a category someone else made.
+  const columns =
+    'id, name, display_name, frequency, measurement_type, data_type, ' +
+    'is_archived, is_routine, routine_group, notes, schedule_type, schedule_days_of_week, ' +
+    'schedule_interval_days, schedule_start_date::TEXT AS schedule_start_date, ' +
+    'reminder_times';
+  const result = await client.query(
+    `INSERT INTO custom_categories (
          user_id, name, display_name, frequency, measurement_type, data_type,
          is_routine, routine_group, notes, schedule_type, schedule_days_of_week,
          schedule_interval_days, schedule_start_date, reminder_times,
@@ -842,34 +1331,41 @@ async function createCustomCategory(categoryData: CreateCustomCategoryData) {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, now(), now())
        ON CONFLICT (user_id, name) DO NOTHING
        RETURNING ${columns}`,
-      [
-        categoryData.user_id,
-        categoryData.name,
-        categoryData.display_name,
-        categoryData.frequency,
-        categoryData.measurement_type,
-        categoryData.data_type,
-        categoryData.is_routine ?? false,
-        categoryData.routine_group ?? null,
-        categoryData.notes ?? null,
-        categoryData.schedule_type ?? null,
-        categoryData.schedule_days_of_week ?? null,
-        categoryData.schedule_interval_days ?? null,
-        categoryData.schedule_start_date ?? null,
-        categoryData.reminder_times ?? null,
-        categoryData.created_by_user_id ?? categoryData.user_id,
-      ]
-    );
-    if (result.rows.length > 0) {
-      const category: CustomCategoryRow = result.rows[0];
-      return { id: category.id, created: true, category };
-    }
-    const existing = await client.query(
-      `SELECT ${columns} FROM custom_categories WHERE user_id = $1 AND name = $2`,
-      [categoryData.user_id, categoryData.name]
-    );
-    const category: CustomCategoryRow = existing.rows[0];
-    return { id: category.id, created: false, category };
+    [
+      categoryData.user_id,
+      categoryData.name,
+      categoryData.display_name,
+      categoryData.frequency,
+      categoryData.measurement_type,
+      categoryData.data_type,
+      categoryData.is_routine ?? false,
+      categoryData.routine_group ?? null,
+      categoryData.notes ?? null,
+      categoryData.schedule_type ?? null,
+      categoryData.schedule_days_of_week ?? null,
+      categoryData.schedule_interval_days ?? null,
+      categoryData.schedule_start_date ?? null,
+      categoryData.reminder_times ?? null,
+      categoryData.created_by_user_id ?? categoryData.user_id,
+    ]
+  );
+  if (result.rows.length > 0) {
+    const category: CustomCategoryRow = result.rows[0];
+    return { id: category.id, created: true, category };
+  }
+  const existing = await client.query(
+    `SELECT ${columns} FROM custom_categories WHERE user_id = $1 AND name = $2`,
+    [categoryData.user_id, categoryData.name]
+  );
+  const category: CustomCategoryRow = existing.rows[0];
+  return { id: category.id, created: false, category };
+}
+async function createCustomCategory(categoryData: CreateCustomCategoryData) {
+  const client = await getClient(
+    categoryData.created_by_user_id ?? categoryData.user_id
+  ); // User-specific operation, using created_by_user_id for RLS context
+  try {
+    return await createCustomCategoryWithClient(client, categoryData);
   } finally {
     client.release();
   }
@@ -879,25 +1375,190 @@ async function updateCustomCategory(
   id: string,
   userId: string,
   actingUserId: string,
-  updateData: UpdateCustomCategoryData
+  updateData: UpdateCustomCategoryData,
+  options?: { requireArchived?: boolean }
 ) {
-  const client = await getClient(actingUserId); // User-specific operation, using actingUserId for RLS context
-  try {
+  const hasUnitChange = typeof updateData.measurement_type === 'string';
+  const hasNameChange = typeof updateData.name === 'string';
+  const needsTransaction = hasUnitChange || hasNameChange;
+  const update = async (client: DatabaseClient) => {
+    let persistedMeasurementType = updateData.measurement_type;
+    if (needsTransaction) {
+      await lockCustomCategoryUnitsWithClient(client, userId, [id], true);
+      const category = await client.query(
+        'SELECT name, measurement_type, data_type FROM custom_categories WHERE id = $1 AND user_id = $2 FOR UPDATE',
+        [id, userId]
+      );
+      if (!category.rows.length) return undefined;
+      const categoryName = String(category.rows[0].name ?? '');
+      const oldRawUnit = String(category.rows[0].measurement_type ?? '');
+      const oldDataType = String(category.rows[0].data_type ?? 'numeric');
+      const dataType = String(updateData.data_type ?? oldDataType);
+      const requestedNewUnit = hasUnitChange
+        ? updateData.measurement_type!
+        : oldRawUnit;
+      const nextName = hasNameChange ? updateData.name! : categoryName;
+      if (
+        isUnitLockedCustomCategory(categoryName) &&
+        nextName.trim().toLowerCase() !== categoryName.trim().toLowerCase()
+      ) {
+        throw new ValidationError(
+          `Cannot rename "${categoryName}" because it is used by built-in health calculations.`
+        );
+      }
+      if (
+        !isUnitLockedCustomCategory(categoryName) &&
+        isUnitLockedCustomCategory(nextName) &&
+        !areSameScaleCustomUnits(requestedNewUnit, '\u00b0c')
+      ) {
+        throw new ValidationError(
+          `Cannot rename category to "${nextName}" with unit "${requestedNewUnit}" because its stored unit must be Celsius (°C).`
+        );
+      }
+      if (hasUnitChange) {
+        if (
+          oldRawUnit.trim().toLowerCase() ===
+          requestedNewUnit.trim().toLowerCase()
+        ) {
+          // Same unit ignoring case: preserve stored unit verbatim on unchanged
+          // edits (e.g. display-name edits), but allow intentional case fixes
+          // (e.g. `mmhg` -> `mmHg`, `l` -> `L`) without converting rows.
+          persistedMeasurementType =
+            oldRawUnit.trim() === requestedNewUnit.trim()
+              ? oldRawUnit
+              : requestedNewUnit.trim();
+        } else {
+          const effectiveLockedName = isUnitLockedCustomCategory(nextName)
+            ? nextName
+            : categoryName;
+          const isLocked = isUnitLockedCustomCategory(effectiveLockedName);
+          if (
+            isLocked &&
+            !areSameScaleCustomUnits(requestedNewUnit, '\u00b0c')
+          ) {
+            throw new ValidationError(
+              `Cannot change measurement unit for "${effectiveLockedName}" because its stored unit is required by built-in health calculations.`
+            );
+          }
+          const targetUnit =
+            dataType === 'numeric'
+              ? canonicalCustomStorageUnit(requestedNewUnit)
+              : requestedNewUnit;
+          persistedMeasurementType = targetUnit;
+          // Lock existing measurement rows so a concurrent writer cannot commit
+          // between reading old values and writing converted ones.
+          const entries = await client.query(
+            'SELECT id, value FROM custom_measurements WHERE user_id = $1 AND category_id = $2 ORDER BY id FOR UPDATE',
+            [userId, id]
+          );
+          const nonEmpty = entries.rows.filter(
+            (row) => String(row.value ?? '').trim() !== ''
+          );
+          const isRelabelingLockedCategoryToCelsius =
+            isUnitLockedCustomCategory(categoryName);
+          if (
+            isLocked &&
+            !isRelabelingLockedCategoryToCelsius &&
+            !areSameScaleCustomUnits(oldRawUnit, requestedNewUnit) &&
+            nonEmpty.length > 0
+          ) {
+            throw new ValidationError(
+              `Cannot change measurement unit for "${effectiveLockedName}" because its stored unit is required by built-in health calculations.`
+            );
+          }
+          if (oldDataType !== dataType && nonEmpty.length > 0) {
+            throw new ValidationError(
+              'Cannot change both data type and measurement unit while readings exist.'
+            );
+          }
+          if (
+            !isRelabelingLockedCategoryToCelsius &&
+            oldDataType === 'numeric' &&
+            dataType === 'numeric' &&
+            nonEmpty.length > 0
+          ) {
+            const oldIsLegacyAlias = isWebCanonicalMetricAlias(oldRawUnit);
+            const requestedIsLegacyAlias =
+              isWebCanonicalMetricAlias(requestedNewUnit);
+            const effectiveOldUnit = canonicalCustomStorageUnit(oldRawUnit);
+            if (
+              oldIsLegacyAlias &&
+              !areSameScaleCustomUnits(effectiveOldUnit, targetUnit)
+            ) {
+              throw new ValidationError(
+                `Cannot safely convert existing readings from legacy "${oldRawUnit}" to "${requestedNewUnit}" while numeric readings exist because historical entries may mix metric and imperial units. Relabel to "${effectiveOldUnit}" first, or clear existing readings.`
+              );
+            }
+            if (
+              requestedIsLegacyAlias &&
+              !isConvertibleCustomUnit(effectiveOldUnit)
+            ) {
+              throw new ValidationError(
+                `Cannot change measurement unit from "${oldRawUnit}" to "${requestedNewUnit}" while numeric readings exist because "${requestedNewUnit}" is normalized to canonical "${targetUnit}" storage.`
+              );
+            }
+            const bothKnownConvertible =
+              isConvertibleCustomUnit(effectiveOldUnit) &&
+              isConvertibleCustomUnit(targetUnit);
+            if (
+              bothKnownConvertible &&
+              !areSameScaleCustomUnits(effectiveOldUnit, targetUnit)
+            ) {
+              if (
+                convertCustomMeasurement(0, effectiveOldUnit, targetUnit) ===
+                null
+              ) {
+                throw new ValidationError(
+                  `Cannot change measurement unit from "${oldRawUnit}" to "${requestedNewUnit}" while numeric readings exist.`
+                );
+              }
+              const numeric = nonEmpty.filter((row) =>
+                isValidNumericMeasurementValue(row.value)
+              );
+              if (numeric.length !== nonEmpty.length) {
+                throw new ValidationError(
+                  'Cannot change measurement unit because one or more readings are not valid numbers.'
+                );
+              }
+              const convertedValues = numeric.map((row) => {
+                const converted = convertCustomMeasurement(
+                  Number(row.value),
+                  effectiveOldUnit,
+                  targetUnit
+                );
+                if (converted === null || !Number.isFinite(converted)) {
+                  throw new ValidationError(
+                    'Cannot safely convert the category readings.'
+                  );
+                }
+                return String(converted);
+              });
+              const result = await client.query(
+                'UPDATE custom_measurements cm SET value = v.value FROM unnest($1::uuid[], $2::text[]) AS v(id, value) WHERE cm.id = v.id AND cm.user_id = $3',
+                [numeric.map((row) => row.id), convertedValues, userId]
+              );
+              if (result.rowCount !== numeric.length)
+                throw new Error('Not allowed to change these measurements.');
+            }
+          }
+        }
+      }
+    }
     const params: unknown[] = [
       updateData.name,
       updateData.display_name,
       updateData.frequency,
-      updateData.measurement_type,
+      persistedMeasurementType,
       updateData.data_type,
       actingUserId,
       id,
       userId,
     ];
-    // Routine columns are set only when the update carries a defined value: an
+    // Optional columns are set only when the update carries a defined value: an
     // omitted key or an explicit undefined keeps the stored value, and an
     // explicit null clears it, which COALESCE cannot do.
-    const routineSets: string[] = [];
-    for (const column of ROUTINE_COLUMNS) {
+    const optionalSets: string[] = [];
+    for (const column of OPTIONAL_CATEGORY_COLUMNS) {
       if (
         !Object.prototype.hasOwnProperty.call(updateData, column) ||
         updateData[column] === undefined
@@ -909,45 +1570,93 @@ async function updateCustomCategory(
           ? (updateData.is_routine ?? false)
           : updateData[column];
       params.push(value);
-      routineSets.push(`${column} = $${params.length}`);
+      optionalSets.push(`${column} = $${params.length}`);
     }
-    const routineSql =
-      routineSets.length > 0
-        ? `,\n        ${routineSets.join(',\n        ')}`
+    const clearDisplayName =
+      Object.prototype.hasOwnProperty.call(updateData, 'display_name') &&
+      updateData.display_name === null;
+    const optionalSql =
+      optionalSets.length > 0
+        ? `,\n        ${optionalSets.join(',\n        ')}`
         : '';
+    const archivedGuard = options?.requireArchived
+      ? ' AND is_archived = true'
+      : '';
     const result = await client.query(
       `UPDATE custom_categories SET
         name = COALESCE($1, name),
-        display_name = COALESCE($2, display_name),
+        display_name = ${clearDisplayName ? '$2::text' : 'COALESCE($2, display_name)'},
         frequency = COALESCE($3, frequency),
         measurement_type = COALESCE($4, measurement_type),
         data_type = COALESCE($5, data_type),
         updated_at = now(),
-        updated_by_user_id = $6${routineSql}
-      WHERE id = $7 AND user_id = $8
-      RETURNING id, name, display_name, frequency, measurement_type, data_type,
+        updated_by_user_id = $6${optionalSql}
+      WHERE id = $7 AND user_id = $8${archivedGuard}
+      RETURNING id, name, display_name, frequency, measurement_type, data_type, is_archived,
         is_routine, routine_group, notes, schedule_type, schedule_days_of_week,
         schedule_interval_days, schedule_start_date::TEXT AS schedule_start_date,
         reminder_times`,
       params
     );
+    if (!result.rows.length && needsTransaction && !options?.requireArchived) {
+      throw new Error('Custom category not found or not authorized to update.');
+    }
     return result.rows[0];
+  };
+  const client = await getClient(actingUserId); // User-specific operation, using actingUserId for RLS context
+  try {
+    if (needsTransaction) await client.query('BEGIN');
+    const updated = await update(client);
+    if (needsTransaction) await client.query('COMMIT');
+    return updated;
+  } catch (error) {
+    if (needsTransaction) await client.query('ROLLBACK').catch(() => {});
+    throw error;
   } finally {
     client.release();
   }
 }
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function deleteCustomCategory(id: any, userId: any) {
-  const client = await getClient(userId); // User-specific operation
+async function archiveCustomCategory(
+  id: string,
+  userId: string,
+  actingUserId: string
+): Promise<boolean> {
+  const client = await getClient(userId, actingUserId);
   try {
     const result = await client.query(
-      'DELETE FROM custom_categories WHERE id = $1 AND user_id = $2 RETURNING id',
-      [id, userId]
+      `UPDATE custom_categories SET is_archived = true, updated_at = now(), updated_by_user_id = $3
+       WHERE id = $1 AND user_id = $2 RETURNING id`,
+      [id, userId, actingUserId]
     );
-    return result.rowCount > 0;
+    return result.rows.length > 0;
   } finally {
     client.release();
   }
+}
+async function deleteCustomCategory(
+  id: string,
+  userId: string,
+  actingUserId: string = userId
+): Promise<boolean> {
+  return withTransaction(
+    { targetUserId: userId, actorUserId: actingUserId },
+    async (client) => {
+      const category = await client.query(
+        'SELECT id FROM custom_categories WHERE id = $1 AND user_id = $2 FOR UPDATE',
+        [id, userId]
+      );
+      if (!category.rowCount) return false;
+      await client.query(
+        'DELETE FROM custom_measurements WHERE category_id = $1 AND user_id = $2',
+        [id, userId]
+      );
+      await client.query(
+        'DELETE FROM custom_categories WHERE id = $1 AND user_id = $2',
+        [id, userId]
+      );
+      return true;
+    }
+  );
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function getCustomCategoryOwnerId(id: any, userId: any) {
@@ -1156,7 +1865,7 @@ async function getCheckInMeasurementsByDateRange(
   const client = await getClient(userId, actingUserId); // User-specific operation
   try {
     const result = await client.query(
-      'SELECT *, entry_date::TEXT, updated_at FROM check_in_measurements WHERE user_id = $1 AND entry_date BETWEEN $2 AND $3 ORDER BY check_in_measurements.entry_date DESC, updated_at DESC',
+      `SELECT *, entry_date::TEXT, updated_at, ${CHECK_IN_SOURCES_SQL} FROM check_in_measurements WHERE user_id = $1 AND entry_date BETWEEN $2 AND $3 ORDER BY check_in_measurements.entry_date DESC, updated_at DESC`,
       [userId, startDate, endDate]
     );
     log(
@@ -1178,20 +1887,42 @@ async function getCustomMeasurementsByDateRange(
   const client = await getClient(userId); // User-specific operation
   try {
     let query =
-      'SELECT category_id, entry_date, entry_timestamp, entry_date AS date, entry_hour AS hour, value, entry_timestamp AS timestamp FROM custom_measurements WHERE user_id = $1 AND category_id = $2 AND entry_date BETWEEN $3 AND $4';
+      'SELECT cm.category_id, cm.entry_date, cm.entry_timestamp, cm.entry_date AS date, cm.entry_hour AS hour, cm.value, cm.entry_timestamp AS timestamp FROM custom_measurements cm JOIN custom_categories cc ON cc.id = cm.category_id AND cc.user_id = cm.user_id WHERE cm.user_id = $1 AND cm.category_id = $2 AND cm.entry_date BETWEEN $3 AND $4';
     const queryParams = [userId, categoryId, startDate, endDate];
     if (source) {
-      query += ' AND source = $5';
+      query += ' AND cm.source = $5';
       queryParams.push(source);
     }
-    query +=
-      ' ORDER BY custom_measurements.entry_date, custom_measurements.entry_timestamp';
+    query += ' ORDER BY cm.entry_date, cm.entry_timestamp';
     const result = await client.query(query, queryParams);
     return result.rows;
   } finally {
     client.release();
   }
 }
+async function lockCustomCategoryUnitsWithClient(
+  client: DatabaseClient,
+  userId: string,
+  categoryIds: string[],
+  exclusive: boolean
+): Promise<void> {
+  if (categoryIds.length === 0) return;
+  const lockFn = exclusive
+    ? 'pg_advisory_xact_lock'
+    : 'pg_advisory_xact_lock_shared';
+  await client.query(
+    `SELECT ${lockFn}(lock_key)
+     FROM (
+       SELECT DISTINCT hashtext(
+                'custom-category-unit:' || $1::text || ':' || category_id::text
+              ) AS lock_key
+       FROM unnest($2::uuid[]) AS slot(category_id)
+       ORDER BY lock_key
+     ) ordered`,
+    [userId, categoryIds]
+  );
+}
+
 /**
  * Serializes writes to Daily and Hourly readings of each category and day
  * until the surrounding transaction ends, so two overlapping writes for one
@@ -1220,7 +1951,58 @@ async function lockCustomMeasurementDaysWithClient(
   );
 }
 
-async function upsertCustomMeasurement(
+async function lockWritableCustomCategoriesWithClient(
+  client: PoolClient,
+  userId: string,
+  categoryIds: string[]
+) {
+  const uniqueIds = [...new Set(categoryIds)].sort();
+  if (uniqueIds.length === 0) return;
+  const locked =
+    uniqueIds.length === 1
+      ? await client.query(
+          'SELECT id FROM custom_categories WHERE id = $1 AND user_id = $2 FOR SHARE',
+          [uniqueIds[0], userId]
+        )
+      : await client.query(
+          'SELECT id FROM custom_categories WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR SHARE',
+          [userId, uniqueIds]
+        );
+  const lockedCount = locked.rowCount ?? locked.rows.length;
+  if (lockedCount !== uniqueIds.length) {
+    // FOR SHARE enforces the UPDATE RLS policy, so a read-only delegate sees
+    // fewer rows here than under plain SELECT. Surface 42501/403 instead of
+    // masking permission denial as a missing category.
+    const readable =
+      uniqueIds.length === 1
+        ? await client.query(
+            'SELECT id FROM custom_categories WHERE id = $1 AND user_id = $2',
+            [uniqueIds[0], userId]
+          )
+        : await client.query(
+            'SELECT id FROM custom_categories WHERE user_id = $1 AND id = ANY($2::uuid[])',
+            [userId, uniqueIds]
+          );
+    const readableCount = readable.rowCount ?? readable.rows.length;
+    if (readableCount > lockedCount) {
+      throw Object.assign(
+        new Error('Not allowed to change this measurement.'),
+        {
+          code: '42501',
+          statusCode: 403,
+        }
+      );
+    }
+    throw new Error('Custom category not found.');
+  }
+}
+
+/**
+ * The custom measurement upsert on a caller's client. A 'Daily' or 'Hourly'
+ * write reads before it writes, so those need a transaction already begun.
+ */
+async function upsertCustomMeasurementWithClient(
+  client: PoolClient,
   userId: string,
   actingUserId: string,
   categoryId: string,
@@ -1233,52 +2015,118 @@ async function upsertCustomMeasurement(
   source = 'manual',
   userTimezone?: string | null
 ) {
-  const client = await getClient(actingUserId); // User-specific operation, using actingUserId for RLS context
-  let inTransaction = false;
-  try {
-    let query;
-    let values;
-    // Normalize entry_hour and entry_timestamp for 'Daily' frequency to prevent duplicates
-    let normalizedEntryHour = entryHour ?? null;
-    let normalizedEntryTimestamp = entryTimestamp ?? null;
-    if (frequency === 'Daily') {
-      normalizedEntryHour = 0; // Set hour to 0 for daily measurements
-      // Normalize timestamp to the beginning of the day
-      if (entryDate && isDayString(entryDate)) {
-        const parts = entryDate.split('-');
-        normalizedEntryTimestamp = new Date(
-          Date.UTC(
-            Number(parts[0]),
-            Number(parts[1]) - 1,
-            Number(parts[2]),
-            0,
-            0,
-            0,
-            0
-          )
-        ).toISOString();
-      } else {
-        const dateObj = new Date(entryDate);
-        dateObj.setUTCHours(0, 0, 0, 0);
-        normalizedEntryTimestamp = dateObj.toISOString();
-      }
+  let query;
+  let values;
+  // Normalize entry_hour and entry_timestamp for 'Daily' frequency to prevent duplicates
+  let normalizedEntryHour = entryHour ?? null;
+  let normalizedEntryTimestamp = entryTimestamp ?? null;
+  if (frequency === 'Daily') {
+    normalizedEntryHour = 0; // Set hour to 0 for daily measurements
+    // Normalize timestamp to the beginning of the day
+    if (entryDate && isDayString(entryDate)) {
+      const parts = entryDate.split('-');
+      normalizedEntryTimestamp = new Date(
+        Date.UTC(
+          Number(parts[0]),
+          Number(parts[1]) - 1,
+          Number(parts[2]),
+          0,
+          0,
+          0,
+          0
+        )
+      ).toISOString();
     } else {
-      normalizedEntryTimestamp = defaultEntryTimestamp(
-        normalizedEntryTimestamp,
-        entryDate,
-        normalizedEntryHour,
-        userTimezone
-      );
+      const dateObj = new Date(entryDate);
+      dateObj.setUTCHours(0, 0, 0, 0);
+      normalizedEntryTimestamp = dateObj.toISOString();
     }
-    // For 'Unlimited' and 'All' frequencies, always insert a new entry.
-    // For 'Daily' and 'Hourly', check for existing entries to update.
-    if (frequency === 'Unlimited' || frequency === 'All') {
-      // Add updated_by_user_id and created_by_user_id to insert query
-      query = `
+  } else {
+    normalizedEntryTimestamp = defaultEntryTimestamp(
+      normalizedEntryTimestamp,
+      entryDate,
+      normalizedEntryHour,
+      userTimezone
+    );
+  }
+  // For 'Unlimited' and 'All' frequencies, always insert a new entry.
+  // For 'Daily' and 'Hourly', check for existing entries to update.
+  if (frequency === 'Unlimited' || frequency === 'All') {
+    await lockWritableCustomCategoriesWithClient(client, userId, [categoryId]);
+    // Add updated_by_user_id and created_by_user_id to insert query
+    query = `
         INSERT INTO custom_measurements (user_id, category_id, value, entry_date, entry_hour, entry_timestamp, notes, created_by_user_id, updated_by_user_id, created_at, updated_at, source)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, now(), now(), $9)
         RETURNING *
       `;
+    values = [
+      userId,
+      categoryId,
+      value,
+      entryDate,
+      normalizedEntryHour,
+      normalizedEntryTimestamp,
+      notes ?? null,
+      actingUserId,
+      source,
+    ];
+  } else {
+    // Acquire the day advisory lock before the category FOR SHARE lock so
+    // lock order matches bodyCompositionImportService and avoids deadlocks.
+    await lockCustomMeasurementDaysWithClient(
+      client,
+      userId,
+      [categoryId],
+      [entryDate]
+    );
+    await lockWritableCustomCategoriesWithClient(client, userId, [categoryId]);
+    // For 'Daily' and 'Hourly', check if an entry already exists for the given user, category, date, hour (if applicable) and source
+    let existingEntryQuery = `
+        SELECT id FROM custom_measurements
+        WHERE user_id = $1 AND category_id = $2 AND entry_date = $3 AND source = $4
+      `;
+    const existingEntryValues: unknown[] = [
+      userId,
+      categoryId,
+      entryDate,
+      source,
+    ];
+    if (frequency === 'Hourly' && normalizedEntryHour !== null) {
+      existingEntryQuery += ` AND entry_hour = $${existingEntryValues.length + 1}`;
+      existingEntryValues.push(normalizedEntryHour);
+    } else if (frequency === 'Daily') {
+      // For daily, we only care about the date and source, so entry_hour should not be part of the WHERE clause
+      // and we should ensure we're only looking for entries without an hour or with hour 0
+      existingEntryQuery += ' AND (entry_hour IS NULL OR entry_hour = 0)';
+    }
+    const existingEntry = await client.query(
+      existingEntryQuery,
+      existingEntryValues
+    );
+    if (existingEntry.rows.length > 0) {
+      // Update existing entry with updated_by_user_id
+      const id = existingEntry.rows[0].id;
+      query = `
+          UPDATE custom_measurements
+          SET value = $1, entry_timestamp = $2, notes = $3, updated_by_user_id = $4, updated_at = now(), source = $5
+          WHERE id = $6
+          RETURNING *
+        `;
+      values = [
+        value,
+        normalizedEntryTimestamp,
+        notes ?? null,
+        actingUserId,
+        source,
+        id,
+      ];
+    } else {
+      // Insert new entry with created_by_user_id and updated_by_user_id
+      query = `
+          INSERT INTO custom_measurements (user_id, category_id, value, entry_date, entry_hour, entry_timestamp, notes, created_by_user_id, updated_by_user_id, created_at, updated_at, source)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, now(), now(), $9)
+          RETURNING *
+        `;
       values = [
         userId,
         categoryId,
@@ -1290,88 +2138,194 @@ async function upsertCustomMeasurement(
         actingUserId,
         source,
       ];
-    } else {
-      await client.query('BEGIN');
-      inTransaction = true;
-      await lockCustomMeasurementDaysWithClient(
-        client,
-        userId,
-        [categoryId],
-        [entryDate]
+    }
+  }
+  const result = await client.query(query, values);
+  // As for check-ins above: an update of a row the actor may only read
+  // matches nothing instead of failing.
+  if (result.rowCount === 0) {
+    throw Object.assign(new Error('Not allowed to change this measurement.'), {
+      code: '42501',
+      statusCode: 403,
+    });
+  }
+  return result.rows[0];
+}
+async function upsertCustomMeasurement(
+  userId: string,
+  actingUserId: string,
+  categoryId: string,
+  value: string | number | boolean,
+  entryDate: string,
+  entryHour?: number | null,
+  entryTimestamp?: string | null,
+  notes?: string | null,
+  frequency?: string | null,
+  source = 'manual',
+  userTimezone?: string | null,
+  incomingUnit?: string,
+  expectedCategoryUnit?: string
+) {
+  const client = await getClient(actingUserId); // User-specific operation, using actingUserId for RLS context
+  try {
+    await client.query('BEGIN');
+    await lockCustomCategoryUnitsWithClient(
+      client,
+      userId,
+      [categoryId],
+      false
+    );
+    if (incomingUnit !== undefined || expectedCategoryUnit !== undefined) {
+      const category = await client.query(
+        'SELECT name, measurement_type, data_type FROM custom_categories WHERE id = $1 AND user_id = $2',
+        [categoryId, userId]
       );
-      // For 'Daily' and 'Hourly', check if an entry already exists for the given user, category, date, hour (if applicable) and source
-      let existingEntryQuery = `
-        SELECT id FROM custom_measurements
-        WHERE user_id = $1 AND category_id = $2 AND entry_date = $3 AND source = $4
-      `;
-      const existingEntryValues: unknown[] = [
-        userId,
-        categoryId,
-        entryDate,
-        source,
-      ];
-      if (frequency === 'Hourly' && normalizedEntryHour !== null) {
-        existingEntryQuery += ` AND entry_hour = $${existingEntryValues.length + 1}`;
-        existingEntryValues.push(normalizedEntryHour);
-      } else if (frequency === 'Daily') {
-        // For daily, we only care about the date and source, so entry_hour should not be part of the WHERE clause
-        // and we should ensure we're only looking for entries without an hour or with hour 0
-        existingEntryQuery += ' AND (entry_hour IS NULL OR entry_hour = 0)';
+      const ensureWritableIfCategoryExists = async () => {
+        if (category.rows.length > 0) {
+          await lockWritableCustomCategoriesWithClient(client, userId, [
+            categoryId,
+          ]);
+        }
+      };
+      const categoryName = category.rows.length
+        ? String(category.rows[0].name ?? '')
+        : '';
+      const storedUnit = category.rows.length
+        ? String(category.rows[0].measurement_type ?? '')
+        : '';
+      const dataType = category.rows.length
+        ? String(category.rows[0].data_type ?? 'numeric')
+        : 'numeric';
+      if (
+        expectedCategoryUnit !== undefined &&
+        category.rows.length > 0 &&
+        storedUnit.trim().toLowerCase() !==
+          expectedCategoryUnit.trim().toLowerCase()
+      ) {
+        await ensureWritableIfCategoryExists();
+        throw new ValidationError(
+          'Category measurement unit changed; please refresh and save again.'
+        );
       }
-      const existingEntry = await client.query(
-        existingEntryQuery,
-        existingEntryValues
-      );
-      if (existingEntry.rows.length > 0) {
-        // Update existing entry with updated_by_user_id
-        const id = existingEntry.rows[0].id;
-        query = `
-          UPDATE custom_measurements
-          SET value = $1, entry_timestamp = $2, notes = $3, updated_by_user_id = $4, updated_at = now(), source = $5
-          WHERE id = $6
-          RETURNING *
-        `;
-        values = [
-          value,
-          normalizedEntryTimestamp,
-          notes ?? null,
-          actingUserId,
-          source,
-          id,
-        ];
-      } else {
-        // Insert new entry with created_by_user_id and updated_by_user_id
-        query = `
-          INSERT INTO custom_measurements (user_id, category_id, value, entry_date, entry_hour, entry_timestamp, notes, created_by_user_id, updated_by_user_id, created_at, updated_at, source)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, now(), now(), $9)
-          RETURNING *
-        `;
-        values = [
-          userId,
-          categoryId,
-          value,
-          entryDate,
-          normalizedEntryHour,
-          normalizedEntryTimestamp,
-          notes ?? null,
-          actingUserId,
-          source,
-        ];
+      if (
+        dataType === 'numeric' &&
+        incomingUnit === undefined &&
+        String(value ?? '').trim() !== '' &&
+        !isValidNumericMeasurementValue(value)
+      ) {
+        await ensureWritableIfCategoryExists();
+        throw new ValidationError(
+          'Value must be a valid number for a numeric category.'
+        );
+      }
+      if (incomingUnit !== undefined && dataType === 'numeric') {
+        let numericValue: number | null = null;
+        if (typeof value === 'number') {
+          if (!Number.isFinite(value)) {
+            await ensureWritableIfCategoryExists();
+            await client.query('COMMIT');
+            return null;
+          }
+          numericValue = value;
+        } else if (typeof value === 'string' && value.trim() !== '') {
+          if (!isValidNumericMeasurementValue(value)) {
+            await ensureWritableIfCategoryExists();
+            throw new ValidationError(
+              'Value must be a valid number for a numeric category.'
+            );
+          }
+          numericValue = Number(value);
+        }
+        if (numericValue !== null) {
+          if (!category.rows.length) {
+            await client.query('COMMIT');
+            return null;
+          }
+          // Legacy mixed-unit categories store 'health' as a placeholder marker;
+          // preserve existing imports into them unchanged instead of rejecting.
+          const normalizedRawStored = storedUnit.trim().toLowerCase();
+          const effectiveStored = canonicalCustomStorageUnit(storedUnit);
+          const normalizedEffectiveStored = effectiveStored
+            .trim()
+            .toLowerCase();
+          const normalizedIncoming = incomingUnit.trim().toLowerCase();
+          if (isUnitLockedCustomCategory(categoryName)) {
+            const isDeltaTemp =
+              categoryName.trim().toLowerCase() ===
+              'skin temperature variation';
+            if (!isAllowedLockedCategoryUnit(categoryName, storedUnit)) {
+              await ensureWritableIfCategoryExists();
+              await client.query('COMMIT');
+              return null;
+            }
+            if (isDeltaTemp || normalizedRawStored === 'health') {
+              // Skin Temperature Variation is a relative °C delta (never affine +32).
+              if (!areSameScaleCustomUnits(incomingUnit, '\u00b0c')) {
+                await ensureWritableIfCategoryExists();
+                await client.query('COMMIT');
+                return null;
+              }
+              value = numericValue;
+            } else {
+              // Absolute locked temperature (e.g. basal_body_temperature in °C):
+              // convert incoming °F -> °C cleanly, reject incompatible units.
+              const converted = convertCustomMeasurement(
+                numericValue,
+                incomingUnit,
+                effectiveStored
+              );
+              if (converted === null || !Number.isFinite(converted)) {
+                await ensureWritableIfCategoryExists();
+                await client.query('COMMIT');
+                return null;
+              }
+              value = converted;
+            }
+          } else if (
+            normalizedRawStored === 'health' ||
+            (normalizedEffectiveStored !== '' &&
+              normalizedEffectiveStored === normalizedIncoming)
+          ) {
+            value = numericValue;
+          } else if (
+            isConvertibleCustomUnit(incomingUnit) &&
+            isConvertibleCustomUnit(effectiveStored)
+          ) {
+            const converted = convertCustomMeasurement(
+              numericValue,
+              incomingUnit,
+              effectiveStored
+            );
+            if (converted === null || !Number.isFinite(converted)) {
+              await ensureWritableIfCategoryExists();
+              await client.query('COMMIT');
+              return null;
+            }
+            value = converted;
+          } else {
+            value = numericValue;
+          }
+        }
       }
     }
-    const result = await client.query(query, values);
-    // As for check-ins above: an update of a row the actor may only read
-    // matches nothing instead of failing.
-    if (result.rowCount === 0) {
-      throw Object.assign(
-        new Error('Not allowed to change this measurement.'),
-        { code: '42501', statusCode: 403 }
-      );
-    }
-    if (inTransaction) await client.query('COMMIT');
-    return result.rows[0];
+    const row = await upsertCustomMeasurementWithClient(
+      client,
+      userId,
+      actingUserId,
+      categoryId,
+      value,
+      entryDate,
+      entryHour,
+      entryTimestamp,
+      notes,
+      frequency,
+      source,
+      userTimezone
+    );
+    await client.query('COMMIT');
+    return row;
   } catch (error) {
-    if (inTransaction) await client.query('ROLLBACK').catch(() => {});
+    await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally {
     client.release();
@@ -1388,14 +2342,21 @@ export interface BulkCustomMeasurementInputRow {
   frequency: string;
   source?: string | null;
   userTimezone?: string | null;
+  incomingUnit?: string;
+  expectedCategoryUnit?: string;
 }
 
 /**
  * Batch counterpart of upsertCustomMeasurement for health-data ingestion: one
  * client + one transaction for the whole batch instead of one client per
- * record. Rows are normalized exactly like the per-record upsert, deduped by
- * the same existence keys it checks (last row in payload order wins, matching
- * the sequential net effect); 'Unlimited'/'All' frequencies always insert.
+ * record. Rows are deduped by the same existence keys it checks (last row in
+ * payload order wins, matching the sequential net effect); 'Unlimited'/'All'
+ * frequencies always insert. For generic health-sync `incomingUnit`, values are
+ * converted (or skipped on incompatible unit families) when both units are
+ * convertible, resolving Web's metric-stored aliases (`lbs`/`st_lbs` -> `kg`,
+ * `inches`/`ft_in` -> `cm`) to canonical metric storage; matching units or
+ * non-convertible labels (e.g. 'N/A', '%' vs 'percent', custom labels) are
+ * stored unchanged.
  * Identity handling mirrors upsertCustomMeasurement: getClient(actingUserId)
  * for RLS context, rows target userId, and actingUserId stamps the audit
  * columns on both INSERT and UPDATE.
@@ -1415,9 +2376,175 @@ async function bulkUpsertCustomMeasurements(
   const client = await getClient(actingUserId); // User-specific operation, using actingUserId for RLS context
   try {
     await client.query('BEGIN');
+    await lockCustomCategoryUnitsWithClient(
+      client,
+      userId,
+      rows.map((row) => row.categoryId),
+      false
+    );
+    const hasUnitCheckedRows = rows.some(
+      (row) =>
+        row.incomingUnit !== undefined || row.expectedCategoryUnit !== undefined
+    );
+    const categoryMetaById = new Map<
+      string,
+      { name: string; measurement_type: string; data_type: string }
+    >();
+    if (hasUnitCheckedRows) {
+      const checkedIds = [
+        ...new Set(
+          rows
+            .filter(
+              (row) =>
+                row.incomingUnit !== undefined ||
+                row.expectedCategoryUnit !== undefined
+            )
+            .map((row) => row.categoryId)
+        ),
+      ];
+      const catResult = await client.query(
+        'SELECT id, name, measurement_type, data_type FROM custom_categories WHERE user_id = $1 AND id = ANY($2::uuid[])',
+        [userId, checkedIds]
+      );
+      for (const catRow of catResult.rows) {
+        categoryMetaById.set(String(catRow.id), {
+          name: String(catRow.name ?? ''),
+          measurement_type: String(catRow.measurement_type ?? ''),
+          data_type: String(catRow.data_type ?? 'numeric'),
+        });
+      }
+    }
+    const skippedIndexes = new Set<number>();
     // Normalize entry_hour and entry_timestamp for 'Daily' frequency to
     // prevent duplicates (identical to upsertCustomMeasurement).
-    const prepared = rows.map((row) => {
+    const prepared: Array<
+      Omit<BulkCustomMeasurementInputRow, 'source'> & {
+        source: string | null;
+      }
+    > = [];
+    for (let idx = 0; idx < rows.length; idx++) {
+      const row = rows[idx];
+      let resolvedValue = row.value;
+      if (
+        row.incomingUnit !== undefined ||
+        row.expectedCategoryUnit !== undefined
+      ) {
+        const meta = categoryMetaById.get(row.categoryId);
+        const storedUnit = meta?.measurement_type ?? '';
+        const dataType = meta?.data_type ?? 'numeric';
+        if (
+          row.expectedCategoryUnit !== undefined &&
+          meta !== undefined &&
+          storedUnit.trim().toLowerCase() !==
+            row.expectedCategoryUnit.trim().toLowerCase()
+        ) {
+          await lockWritableCustomCategoriesWithClient(client, userId, [
+            row.categoryId,
+          ]);
+          throw new ValidationError(
+            'Category measurement unit changed; please refresh and save again.'
+          );
+        }
+        if (
+          dataType === 'numeric' &&
+          row.incomingUnit === undefined &&
+          String(resolvedValue ?? '').trim() !== '' &&
+          !isValidNumericMeasurementValue(resolvedValue)
+        ) {
+          if (meta !== undefined) {
+            await lockWritableCustomCategoriesWithClient(client, userId, [
+              row.categoryId,
+            ]);
+          }
+          throw new ValidationError(
+            'Value must be a valid number for a numeric category.'
+          );
+        }
+        if (row.incomingUnit !== undefined && dataType === 'numeric') {
+          let numericValue: number | null = null;
+          if (typeof resolvedValue === 'number') {
+            if (!Number.isFinite(resolvedValue)) {
+              skippedIndexes.add(idx);
+            } else {
+              numericValue = resolvedValue;
+            }
+          } else if (
+            typeof resolvedValue === 'string' &&
+            resolvedValue.trim() !== ''
+          ) {
+            if (!isValidNumericMeasurementValue(resolvedValue)) {
+              if (meta !== undefined) {
+                await lockWritableCustomCategoriesWithClient(client, userId, [
+                  row.categoryId,
+                ]);
+              }
+              throw new ValidationError(
+                'Value must be a valid number for a numeric category.'
+              );
+            }
+            numericValue = Number(resolvedValue);
+          }
+          if (numericValue !== null) {
+            if (meta === undefined) {
+              skippedIndexes.add(idx);
+            } else {
+              const normalizedRawStored = storedUnit.trim().toLowerCase();
+              const effectiveStored = canonicalCustomStorageUnit(storedUnit);
+              const normalizedEffectiveStored = effectiveStored
+                .trim()
+                .toLowerCase();
+              const normalizedIncoming = row.incomingUnit.trim().toLowerCase();
+              if (isUnitLockedCustomCategory(meta.name)) {
+                const isDeltaTemp =
+                  meta.name.trim().toLowerCase() ===
+                  'skin temperature variation';
+                if (!isAllowedLockedCategoryUnit(meta.name, storedUnit)) {
+                  skippedIndexes.add(idx);
+                } else if (isDeltaTemp || normalizedRawStored === 'health') {
+                  if (areSameScaleCustomUnits(row.incomingUnit, '\u00b0c')) {
+                    resolvedValue = numericValue;
+                  } else {
+                    skippedIndexes.add(idx);
+                  }
+                } else {
+                  const converted = convertCustomMeasurement(
+                    numericValue,
+                    row.incomingUnit,
+                    effectiveStored
+                  );
+                  if (converted === null || !Number.isFinite(converted)) {
+                    skippedIndexes.add(idx);
+                  } else {
+                    resolvedValue = converted;
+                  }
+                }
+              } else if (
+                normalizedRawStored === 'health' ||
+                (normalizedEffectiveStored !== '' &&
+                  normalizedEffectiveStored === normalizedIncoming)
+              ) {
+                resolvedValue = numericValue;
+              } else if (
+                isConvertibleCustomUnit(row.incomingUnit) &&
+                isConvertibleCustomUnit(effectiveStored)
+              ) {
+                const converted = convertCustomMeasurement(
+                  numericValue,
+                  row.incomingUnit,
+                  effectiveStored
+                );
+                if (converted === null || !Number.isFinite(converted)) {
+                  skippedIndexes.add(idx);
+                } else {
+                  resolvedValue = converted;
+                }
+              } else {
+                resolvedValue = numericValue;
+              }
+            }
+          }
+        }
+      }
       let normalizedEntryHour = row.entryHour;
       let normalizedEntryTimestamp = row.entryTimestamp;
       if (row.frequency === 'Daily') {
@@ -1449,13 +2576,14 @@ async function bulkUpsertCustomMeasurements(
           row.userTimezone ?? userTimezone
         );
       }
-      return {
+      prepared.push({
         ...row,
+        value: resolvedValue,
         source: row.source === undefined ? 'manual' : row.source,
         entryHour: normalizedEntryHour,
         entryTimestamp: normalizedEntryTimestamp,
-      };
-    });
+      });
+    }
     // Existence keys mirror the per-record SELECT: 'Hourly' keys on
     // (category, date, source, hour); 'Daily' on (category, date, source)
     // with hour NULL-or-0; other non-Unlimited frequencies on
@@ -1465,6 +2593,7 @@ async function bulkUpsertCustomMeasurements(
     const keyByIndex: (string | null)[] = new Array(rows.length).fill(null);
     const winnerByKey = new Map<string, number>();
     for (let i = 0; i < prepared.length; i++) {
+      if (skippedIndexes.has(i)) continue;
       const row = prepared[i];
       if (row.frequency === 'Unlimited' || row.frequency === 'All') {
         alwaysInsertIndexes.push(i);
@@ -1481,9 +2610,8 @@ async function bulkUpsertCustomMeasurements(
       winnerByKey.set(key, i); // last row in payload order wins
     }
     const keyedWinnerIndexes = [...winnerByKey.values()];
-    // One superset SELECT for all keyed rows, then exact per-key matching in
-    // JS (mirrors the per-record existence SELECT semantics).
-    const existingByKey = new Map<string, Record<string, unknown>>();
+    // Acquire day advisory locks before category FOR SHARE locks so lock order
+    // matches bodyCompositionImportService and avoids deadlocks.
     if (keyedWinnerIndexes.length > 0) {
       await lockCustomMeasurementDaysWithClient(
         client,
@@ -1491,6 +2619,24 @@ async function bulkUpsertCustomMeasurements(
         keyedWinnerIndexes.map((i) => prepared[i].categoryId),
         keyedWinnerIndexes.map((i) => prepared[i].entryDate)
       );
+    }
+    const writableCategoryIds = prepared
+      .filter(
+        (row, idx) =>
+          !skippedIndexes.has(idx) || categoryMetaById.has(row.categoryId)
+      )
+      .map((row) => row.categoryId);
+    if (writableCategoryIds.length > 0) {
+      await lockWritableCustomCategoriesWithClient(
+        client,
+        userId,
+        writableCategoryIds
+      );
+    }
+    // One superset SELECT for all keyed rows, then exact per-key matching in
+    // JS (mirrors the per-record existence SELECT semantics).
+    const existingByKey = new Map<string, Record<string, unknown>>();
+    if (keyedWinnerIndexes.length > 0) {
       const categoryIds = [
         ...new Set(keyedWinnerIndexes.map((i) => prepared[i].categoryId)),
       ];
@@ -1596,9 +2742,11 @@ async function bulkUpsertCustomMeasurements(
         writtenByInput[insertIndexes[k]] = insertResult.rows[k];
       }
     }
-    // Deduped-away rows share their winner's written row.
+    // Deduped-away rows share their winner's written row; unit-skipped rows return null.
     for (let i = 0; i < rows.length; i++) {
-      if (writtenByInput[i] === undefined && keyByIndex[i] !== null) {
+      if (skippedIndexes.has(i)) {
+        writtenByInput[i] = null as unknown as Record<string, unknown>;
+      } else if (writtenByInput[i] === undefined && keyByIndex[i] !== null) {
         writtenByInput[i] = writtenByInput[winnerByKey.get(keyByIndex[i]!)!];
       }
     }
@@ -1860,6 +3008,7 @@ export { deleteCheckInMeasurements };
 export { getCustomCategories };
 export { createCustomCategory };
 export { updateCustomCategory };
+export { archiveCustomCategory };
 export { deleteCustomCategory };
 export { getCustomMeasurementEntries };
 export { getCustomMeasurementEntriesByDate };
@@ -1869,6 +3018,9 @@ export { getCheckInMeasurementsByDateRange };
 export { getCustomMeasurementsByDateRange };
 export { getCustomCategoryOwnerId };
 export { upsertCustomMeasurement };
+export { upsertCheckInMeasurementsWithClient };
+export { upsertCustomMeasurementWithClient };
+export { createCustomCategoryWithClient };
 export { lockCustomMeasurementDaysWithClient };
 export { deleteCustomMeasurement };
 export { getCustomMeasurementOwnerId };
@@ -1914,15 +3066,13 @@ async function insertWaterIntakeLog(
   // must not rewrite history, following container_name's existing precedent.
   foodEntryId: string | null = null,
   hydrationFactor: number | null = null,
-  client?: PoolClient,
+  client?: DatabaseClient,
   // Mobile offline-queue idempotency key (water_intake_entries.client_id).
   clientId: string | null = null,
   // #2898: the meal a meal-linked drink logged.
   foodEntryMealId: string | null = null
 ) {
-  const ownClient = !client;
-  const activeClient = client ?? (await getClient(actingUserId));
-  try {
+  const insert = async (activeClient: DatabaseClient) => {
     const result = await activeClient.query(
       `INSERT INTO water_intake_entries
         (user_id, entry_date, water_ml, container_id, container_name, source, created_at, created_by_user_id, logged_at, food_entry_id, hydration_factor, client_id, food_entry_meal_id)
@@ -1944,9 +3094,10 @@ async function insertWaterIntakeLog(
       ]
     );
     return result.rows[0];
-  } finally {
-    if (ownClient) activeClient.release();
-  }
+  };
+  return client
+    ? insert(client)
+    : withClient({ targetUserId: userId, actorUserId: actingUserId }, insert);
 }
 
 /**
@@ -1993,11 +3144,14 @@ interface WaterAggregateKey {
  * locks here before the first write.
  */
 async function lockWaterAggregates(
-  client: PoolClient,
+  client: TransactionClient,
   userId: string,
   keys: WaterAggregateKey[]
 ): Promise<void> {
   if (keys.length === 0) return;
+  if (client.getTransactionStatus() !== 'T') {
+    throw new Error('Water aggregate locks require an active transaction');
+  }
   const hashes = await client.query(
     `SELECT DISTINCT hashtext('water_aggregate:' || $1::text || ':' ||
                               to_char(k.entry_date::date, 'YYYY-MM-DD') || ':' ||
@@ -2026,7 +3180,7 @@ async function lockWaterAggregates(
  * transaction (see upsertWaterIntakeSamples below).
  */
 async function recomputeWaterAggregate(
-  client: PoolClient,
+  client: TransactionClient,
   userId: string,
   actingUserId: string,
   entryDate: string,
@@ -2422,19 +3576,13 @@ async function updateWaterIntakeLogTime(
   id: string,
   userId: string,
   loggedAt: string,
-  client?: PoolClient
+  client: DatabaseClient
 ) {
-  const ownClient = !client;
-  const activeClient = client ?? (await getClient(userId));
-  try {
-    const result = await activeClient.query(
-      'UPDATE water_intake_entries SET logged_at = $1 WHERE id = $2 AND user_id = $3 RETURNING *',
-      [loggedAt, id, userId]
-    );
-    return result.rows[0] || null;
-  } finally {
-    if (ownClient) activeClient.release();
-  }
+  const result = await client.query(
+    'UPDATE water_intake_entries SET logged_at = $1 WHERE id = $2 AND user_id = $3 RETURNING *',
+    [loggedAt, id, userId]
+  );
+  return result.rows[0] || null;
 }
 
 // Per-day water totals over an optional date range (both bounds optional;
@@ -2445,83 +3593,69 @@ async function getWaterTotalsByDateRange(
   startDate?: string,
   endDate?: string
 ) {
-  const client = await getClient(userId);
-  try {
-    let query = `
+  let query = `
       SELECT TO_CHAR(entry_date, 'YYYY-MM-DD') as entry_date, SUM(water_ml) as total_ml
       FROM water_intake_entries
       WHERE user_id = $1
     `;
-    const queryParams: unknown[] = [userId];
-    let paramIdx = 2;
+  const queryParams: unknown[] = [userId];
 
-    if (startDate) {
-      query += ` AND entry_date >= $${paramIdx}`;
-      queryParams.push(startDate);
-      paramIdx++;
-    }
-    if (endDate) {
-      query += ` AND entry_date <= $${paramIdx}`;
-      queryParams.push(endDate);
-      paramIdx++;
-    }
-
-    query += ' GROUP BY entry_date ORDER BY entry_date ASC';
-
-    const result = await client.query(query, queryParams);
-    const rows = result.rows;
-
-    // Same opt-in gate as hydrationTotalsService.resolveWaterTotalsForDate
-    // (#1557, #1629), applied per-date here so the chatbot's water history
-    // and reports.trends agree with the Diary for an opted-in user.
-    const preferences = await preferenceRepository.getUserPreferences(userId);
-    if (!preferences?.add_food_water_to_intake || !startDate || !endDate) {
-      return rows;
-    }
-
-    const foodRows: Array<{
-      entry_date: string | Date;
-      food_ml: string | number;
-    }> = await foodRepository.getFoodDerivedWaterMlByDateRange(
-      userId,
-      startDate,
-      endDate
-    );
-    // entry_date rows to a plain YYYY-MM-DD key regardless of whether pg
-    // handed back a Date (raw column) or a string (TO_CHAR above).
-    // localDateToDay, not toISOString: pg parses a `date` column to local
-    // midnight, so converting through UTC lands on the previous day for every
-    // negative-offset zone -- food water would be credited to the wrong day.
-    const toDateKey = (value: string | Date): string =>
-      typeof value === 'string' ? value.slice(0, 10) : localDateToDay(value);
-
-    const foodMlByDate = new Map<string, number>(
-      foodRows.map((row) => [
-        toDateKey(row.entry_date),
-        Number(row.food_ml) || 0,
-      ])
-    );
-
-    const rowsTyped: Array<{
-      entry_date: string | Date;
-      total_ml: string | number;
-    }> = rows;
-    const mergedByDate = new Map<string, number>(
-      rowsTyped.map((row) => [
-        toDateKey(row.entry_date),
-        Number(row.total_ml) || 0,
-      ])
-    );
-    for (const [entryDate, foodMl] of foodMlByDate) {
-      mergedByDate.set(entryDate, (mergedByDate.get(entryDate) || 0) + foodMl);
-    }
-
-    return Array.from(mergedByDate.entries())
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([entry_date, total_ml]) => ({ entry_date, total_ml }));
-  } finally {
-    client.release();
+  if (startDate) {
+    queryParams.push(startDate);
+    query += ` AND entry_date >= $${queryParams.length}`;
   }
+  if (endDate) {
+    queryParams.push(endDate);
+    query += ` AND entry_date <= $${queryParams.length}`;
+  }
+
+  query += ' GROUP BY entry_date ORDER BY entry_date ASC';
+
+  const { rows } = await withClient({ targetUserId: userId }, (client) =>
+    client.query<{
+      entry_date: string | Date;
+      total_ml: string | number | null;
+    }>(query, queryParams)
+  );
+
+  if (!startDate || !endDate) return rows;
+
+  // Same opt-in gate as hydrationTotalsService.resolveWaterTotalsForDate
+  // (#1557, #1629), applied per-date here so the chatbot's water history
+  // and reports.trends agree with the Diary for an opted-in user.
+  const preferences = await preferenceRepository.getUserPreferences(userId);
+  if (!preferences?.add_food_water_to_intake) return rows;
+
+  const foodRows: Array<{
+    entry_date: string | Date;
+    food_ml: string | number;
+  }> = await foodRepository.getFoodDerivedWaterMlByDateRange(
+    userId,
+    startDate,
+    endDate
+  );
+  // entry_date rows to a plain YYYY-MM-DD key regardless of whether pg
+  // handed back a Date (raw column) or a string (TO_CHAR above).
+  // localDateToDay, not toISOString: pg parses a `date` column to local
+  // midnight, so converting through UTC lands on the previous day for every
+  // negative-offset zone -- food water would be credited to the wrong day.
+  const toDateKey = (value: string | Date): string =>
+    typeof value === 'string' ? value.slice(0, 10) : localDateToDay(value);
+
+  const foodMlByDate = new Map<string, number>(
+    foodRows.map((row) => [toDateKey(row.entry_date), Number(row.food_ml) || 0])
+  );
+
+  const mergedByDate = new Map<string, number>(
+    rows.map((row) => [toDateKey(row.entry_date), Number(row.total_ml) || 0])
+  );
+  for (const [entryDate, foodMl] of foodMlByDate) {
+    mergedByDate.set(entryDate, (mergedByDate.get(entryDate) || 0) + foodMl);
+  }
+
+  return Array.from(mergedByDate.entries())
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([entry_date, total_ml]) => ({ entry_date, total_ml }));
 }
 
 /** Reads observed instants in one half-open local-day window, retaining source metadata. */
@@ -2561,7 +3695,7 @@ async function getFirstMeasurementDay(userId: string): Promise<string | null> {
     const result = await client.query(
       `SELECT TO_CHAR(LEAST(
          (SELECT MIN(entry_date) FROM check_in_measurements WHERE user_id = $1),
-         (SELECT MIN(entry_date) FROM custom_measurements WHERE user_id = $1)
+         (SELECT MIN(cm.entry_date) FROM custom_measurements cm JOIN custom_categories cc ON cc.id = cm.category_id AND cc.user_id = cm.user_id WHERE cm.user_id = $1)
        ), 'YYYY-MM-DD') AS day`,
       [userId]
     );
@@ -2603,6 +3737,7 @@ export default {
   getCustomCategories,
   createCustomCategory,
   updateCustomCategory,
+  archiveCustomCategory,
   deleteCustomCategory,
   getCustomMeasurementEntries,
   getCustomMeasurementEntriesByDate,
@@ -2613,6 +3748,9 @@ export default {
   getCustomMeasurementsByDateRange,
   getCustomCategoryOwnerId,
   upsertCustomMeasurement,
+  upsertCheckInMeasurementsWithClient,
+  upsertCustomMeasurementWithClient,
+  createCustomCategoryWithClient,
   bulkUpsertCustomMeasurements,
   deleteCustomMeasurement,
   getCustomMeasurementOwnerId,

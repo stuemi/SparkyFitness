@@ -9,7 +9,9 @@ import {
   type HealthEntryContext,
   type PreparedHealthEntry,
 } from '../services/healthDataHandlers.js';
-import measurementRepository from '../models/measurementRepository.js';
+import measurementRepository, {
+  type CheckInWrite,
+} from '../models/measurementRepository.js';
 import waterContainerRepository from '../models/waterContainerRepository.js';
 import * as genericHealthRepository from '../models/genericHealthRepository.js';
 import * as mindfulnessRepository from '../models/mindfulnessRepository.js';
@@ -180,6 +182,17 @@ describe('activeCaloriesHandler', () => {
     expect(
       vi.mocked(exerciseEntryDb.upsertExerciseEntryData).mock.calls[0]![5]
     ).toBe('HealthKit');
+  });
+
+  it('reports a total a higher-ranked source kept out as skipped', async () => {
+    vi.mocked(exerciseEntryDb.upsertExerciseEntryData).mockResolvedValueOnce({
+      id: 'entry-1',
+      source: 'Withings',
+    } as never);
+
+    const outcome = await handler.handle({ value: 640, source: 'Fitbit' }, ctx);
+
+    expect(outcome.status).toBe('skipped');
   });
 });
 
@@ -712,12 +725,19 @@ describe('bmrHandler.handleBatch', () => {
   });
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-08-04T12:00:00Z'));
+    vi.clearAllMocks();
     vi.mocked(
       measurementRepository.bulkUpsertCheckInMeasurements
     ).mockResolvedValue([{ id: 'row-1' } as never]);
   });
 
-  it('accepts valid numeric values within 300 to 10000 kcal', async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('accepts a valid numeric BMR in kcal', async () => {
     const outcomes = await bmrHandler.handleBatch!(
       [prepared({ type: 'bmr', value: '1650' })],
       ctx
@@ -725,6 +745,35 @@ describe('bmrHandler.handleBatch', () => {
 
     expect(outcomes[0].status).toBe('success');
   });
+
+  // Each spelling must work on its own. A canonical bmr entry in the
+  // same batch would already have triggered the timezone lookup.
+  it.each(['resting_energy', 'BasalMetabolicRate', 'basal_metabolic_rate'])(
+    'skips current-day Garmin %s while accepting instantaneous rates',
+    async (type) => {
+      const today = todayInZone('UTC');
+      const outcomes = await bmrHandler.handleBatch!(
+        [
+          prepared({ type, value: '1050', source: 'Garmin' }, today),
+          prepared({ type, value: '1650', source: 'Health Connect' }, today),
+        ],
+        ctx
+      );
+      expect(outcomes.map((outcome) => outcome.status)).toEqual([
+        'skipped',
+        'success',
+      ]);
+      expect(
+        measurementRepository.bulkUpsertCheckInMeasurements
+      ).toHaveBeenCalledExactlyOnceWith(ctx.userId, ctx.actingUserId, [
+        {
+          entryDate: today,
+          measurements: { bmr: 1650 },
+          source: 'Health Connect',
+        },
+      ]);
+    }
+  );
 
   it('refuses an in-progress day only for sources that accumulate', async () => {
     // Garmin's bmrKilocalories is a running daily total, so a value read before
@@ -807,17 +856,32 @@ describe('bodyWaterMassHandler.handleBatch', () => {
     vi.mocked(measurementRepository.bulkUpsertCheckInMeasurements).mock
       .calls[0][2];
 
-  beforeEach(() => {
-    vi.clearAllMocks();
+  // Stands in for the write, which converts under its lock with the weight the
+  // day keeps. Records what each conversion gave.
+  let converted: unknown[];
+  const writeWithKeptWeight = (keptWeight: number | undefined) => {
+    converted = [];
     vi.mocked(
       measurementRepository.bulkUpsertCheckInMeasurements
-    ).mockResolvedValue([{ id: 'row-1' }, { id: 'row-2' }] as never);
-    vi.mocked(
-      measurementRepository.getCheckInMeasurementsByDateRange
-    ).mockResolvedValue([] as never);
+    ).mockImplementation((async (
+      _userId: string,
+      _actingUserId: string,
+      rows: CheckInWrite[]
+    ) =>
+      rows.map((row, i) => {
+        if (!row.fromWeight) return { id: `row-${i}` };
+        const values = row.fromWeight(keptWeight);
+        converted.push(values);
+        return values && { id: `row-${i}` };
+      })) as never);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    writeWithKeptWeight(80);
   });
 
-  it('converts kg to a percentage using a weight from the same batch', async () => {
+  it('converts kg to a percentage with the weight the write keeps', async () => {
     const outcomes = await bodyWaterMassHandler.handleBatch!(
       [
         prepared({ type: 'BodyWaterMass', value: 45 }),
@@ -827,49 +891,21 @@ describe('bodyWaterMassHandler.handleBatch', () => {
     );
 
     expect(outcomes.map((o) => o.status)).toEqual(['success', 'success']);
-    expect(writtenRows()).toEqual([
-      {
-        entryDate: '2026-08-03',
-        measurements: { body_water_percentage: 56.25 },
-      },
-      { entryDate: '2026-08-03', measurements: { weight: 80 } },
-    ]);
-    expect(
-      measurementRepository.getCheckInMeasurementsByDateRange
-    ).not.toHaveBeenCalled();
-  });
-
-  it('falls back to the stored weight of the same day', async () => {
-    vi.mocked(
-      measurementRepository.getCheckInMeasurementsByDateRange
-    ).mockResolvedValue([
-      { entry_date: '2026-08-04', weight: '79.00' },
-      { entry_date: '2026-08-03', weight: '80.00' },
-    ] as never);
-
-    const outcomes = await bodyWaterMassHandler.handleBatch!(
-      [prepared({ type: 'BodyWaterMass', value: 44 })],
-      ctx
-    );
-
-    expect(outcomes[0].status).toBe('success');
-    expect(
-      measurementRepository.getCheckInMeasurementsByDateRange
-    ).toHaveBeenCalledWith('user-1', '2026-08-03', '2026-08-03');
-    expect(writtenRows()).toEqual([
-      { entryDate: '2026-08-03', measurements: { body_water_percentage: 55 } },
-    ]);
+    expect(converted).toEqual([{ body_water_percentage: 56.25 }]);
+    expect(writtenRows()[0].bodyWaterMassKg).toBe(45);
+    expect(writtenRows()[1]).toEqual({
+      entryDate: '2026-08-03',
+      measurements: { weight: 80 },
+      source: 'manual',
+    });
   });
 
   it('skips the record when there is no weight on that day', async () => {
-    vi.mocked(
-      measurementRepository.getCheckInMeasurementsByDateRange
-    ).mockResolvedValue([{ entry_date: '2026-08-03', weight: null }] as never);
+    writeWithKeptWeight(undefined);
 
     const outcomes = await bodyWaterMassHandler.handleBatch!(
       [
         prepared({ type: 'BodyWaterMass', value: 44 }),
-        // A weight on another day must not be used.
         prepared({ type: 'weight', value: 80 }, '2026-08-02'),
       ],
       ctx
@@ -877,8 +913,25 @@ describe('bodyWaterMassHandler.handleBatch', () => {
 
     expect(outcomes[0].status).toBe('skipped');
     expect(outcomes[1].status).toBe('success');
+    expect(converted).toEqual([null]);
+  });
+
+  it('fails only the record whose source is not text', async () => {
+    const outcomes = await bodyWaterMassHandler.handleBatch!(
+      [
+        prepared({ type: 'weight', value: 80, source: 42 }),
+        prepared({ type: 'height', value: 180, unit: 'cm' }),
+      ],
+      ctx
+    );
+
+    expect(outcomes.map((o) => o.status)).toEqual(['error', 'success']);
     expect(writtenRows()).toEqual([
-      { entryDate: '2026-08-02', measurements: { weight: 80 } },
+      {
+        entryDate: '2026-08-03',
+        measurements: { height: 180 },
+        source: 'manual',
+      },
     ]);
   });
 
@@ -901,9 +954,9 @@ describe('bodyWaterMassHandler.handleBatch', () => {
     ]);
   });
 
-  it('reports an error instead of skipping when the weight lookup fails', async () => {
+  it('reports an error instead of skipping when a lookup in the write fails', async () => {
     vi.mocked(
-      measurementRepository.getCheckInMeasurementsByDateRange
+      measurementRepository.bulkUpsertCheckInMeasurements
     ).mockRejectedValue(new Error('connection lost'));
 
     const outcomes = await bodyWaterMassHandler.handleBatch!(
@@ -1442,6 +1495,138 @@ describe('skinTemperatureHandler', () => {
     );
   });
 
+  it('stores Health Connect deviation-only and combined skin_temperature samples', async () => {
+    const combined = await handler.handle(
+      {
+        type: 'skin_temperature',
+        value: 34.4,
+        deviation: 0.35,
+        source: 'Health Connect',
+        site: 'wrist',
+      },
+      ctx
+    );
+    const deviationOnly = await handler.handle(
+      {
+        type: 'skin_temperature',
+        deviation: -0.25,
+        source: 'Health Connect',
+        site: 'wrist',
+      },
+      ctx
+    );
+
+    expect(combined.status).toBe('success');
+    expect(deviationOnly.status).toBe('success');
+    const calls = vi.mocked(upsertSamplesByDay).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0][3]).toBe('health_connect');
+    expect(calls[0][4]).toEqual([
+      expect.objectContaining({
+        entry_date: '2026-08-23',
+        celsius: 34.4,
+        deviation_celsius: 0.35,
+        site: 'wrist',
+      }),
+    ]);
+    expect(calls[1][3]).toBe('health_connect');
+    expect(calls[1][4]).toEqual([
+      expect.objectContaining({
+        entry_date: '2026-08-23',
+        deviation_celsius: -0.25,
+        site: 'wrist',
+      }),
+    ]);
+    expect(calls[1][4][0]).not.toHaveProperty('celsius');
+  });
+
+  it('rejects out-of-range deviation or missing both value and deviation', async () => {
+    const badDeviation = await handler.handle(
+      {
+        type: 'skin_temperature',
+        deviation: 15,
+        source: 'Health Connect',
+      },
+      ctx
+    );
+    const missingBoth = await handler.handle(
+      {
+        type: 'skin_temperature',
+        source: 'Health Connect',
+      },
+      ctx
+    );
+
+    expect(badDeviation.status).toBe('error');
+    expect(missingBoth.status).toBe('error');
+    expect(upsertSamplesByDay).not.toHaveBeenCalled();
+  });
+
+  it('forwards replaced_timestamp, replaced_date, source_id, and deletion-only reconciliation', async () => {
+    const outcome = await handler.handle(
+      {
+        type: 'skin_temperature',
+        value: 34.0,
+        deviation: 0,
+        site: 'wrist',
+        source: 'Health Connect',
+        source_id: 'hc-temp-1',
+        replaced_timestamp: '2026-08-22T23:00:00.000Z',
+        replaced_date: '2026-08-22',
+      },
+      ctx
+    );
+
+    expect(outcome.status).toBe('success');
+    expect(upsertSamplesByDay).toHaveBeenCalledWith(
+      'user-1',
+      'actor-1',
+      'skin_temperature',
+      'health_connect',
+      [expect.objectContaining({ source_id: 'hc-temp-1' })],
+      expect.objectContaining({
+        mode: 'merge',
+        site: 'wrist',
+        replaceByDay: new Map([
+          ['2026-08-22', new Set([Date.parse('2026-08-22T23:00:00.000Z')])],
+        ]),
+        replaceSourceIdsByDay: expect.any(Map),
+      })
+    );
+
+    vi.mocked(upsertSamplesByDay).mockClear();
+    const removed = await handler.handle(
+      {
+        type: 'skin_temperature',
+        remove: true,
+        site: 'wrist',
+        source: 'Health Connect',
+        source_id: 'hc-gap-1',
+      },
+      ctx
+    );
+    expect(removed.status).toBe('success');
+    expect(upsertSamplesByDay).toHaveBeenCalledWith(
+      'user-1',
+      'actor-1',
+      'skin_temperature',
+      'health_connect',
+      [],
+      expect.objectContaining({
+        mode: 'merge',
+        site: 'wrist',
+        replaceByDay: new Map([
+          ['2026-08-23', new Set([Date.parse(ctx.entryTimestamp)])],
+        ]),
+        replaceSourceIdsByDay: new Map([
+          ['2026-08-22', new Set(['hc-gap-1'])],
+          ['2026-08-23', new Set(['hc-gap-1'])],
+          ['2026-08-24', new Set(['hc-gap-1'])],
+        ]),
+      })
+    );
+  });
+
   it('reports an error when the write fails', async () => {
     vi.mocked(upsertSamplesByDay).mockRejectedValue(new Error('db down'));
 
@@ -1454,6 +1639,58 @@ describe('skinTemperatureHandler', () => {
       status: 'error',
       error: 'Failed to store skin temperature: db down',
     });
+  });
+});
+
+describe('sleepSessionHandler overnight vitals', () => {
+  const handler = HEALTH_TYPE_HANDLERS['SleepSession'];
+
+  it('forwards valid SpO2 (normalizing fractional) and respiratory rate biometrics and drops invalid values', async () => {
+    const processSleepEntry = vi.fn().mockResolvedValue({ id: 'sleep-1' });
+    const ctx = {
+      userId: 'user-1',
+      actingUserId: 'user-1',
+      parsedDate: '2026-12-29',
+      entryTimestamp: '2026-12-29T00:56:00.000Z',
+      entryHour: 0,
+      processSleepEntry,
+      getSleepContext: vi.fn().mockResolvedValue({}),
+    } as unknown as HealthEntryContext;
+
+    const outcome = await handler.handle(
+      {
+        type: 'SleepSession',
+        source: 'Health Connect',
+        timestamp: '2026-12-29T00:56:00.000Z',
+        bedtime: '2026-12-29T00:56:00.000Z',
+        wake_time: '2026-12-29T08:44:00.000Z',
+        duration_in_seconds: 28080,
+        time_asleep_in_seconds: 27000,
+        avg_overnight_hrv: 10.7,
+        resting_heart_rate: 77,
+        average_spo2_value: 0.978,
+        lowest_spo2_value: 94,
+        highest_spo2_value: 105,
+        average_respiration_value: 15.2,
+        lowest_respiration_value: 13.5,
+        highest_respiration_value: 0,
+      },
+      ctx
+    );
+
+    expect(outcome.status).toBe('success');
+    expect(processSleepEntry).toHaveBeenCalledTimes(1);
+    const sleepEntryData = processSleepEntry.mock.calls[0][2];
+    expect(sleepEntryData).toMatchObject({
+      avg_overnight_hrv: 10.7,
+      resting_heart_rate: 77,
+      average_spo2_value: 97.8,
+      lowest_spo2_value: 94,
+      average_respiration_value: 15.2,
+      lowest_respiration_value: 13.5,
+    });
+    expect(sleepEntryData).not.toHaveProperty('highest_spo2_value');
+    expect(sleepEntryData).not.toHaveProperty('highest_respiration_value');
   });
 });
 
@@ -2005,8 +2242,16 @@ describe('check-in handlers with clinical_import weight and height', () => {
     expect(
       measurementRepository.bulkUpsertCheckInMeasurements
     ).toHaveBeenCalledWith('user-1', 'actor-1', [
-      { entryDate: '2026-11-27', measurements: { height: 178 } },
-      { entryDate: '2026-11-28', measurements: { weight: 80.9 } },
+      {
+        entryDate: '2026-11-27',
+        measurements: { height: 178 },
+        source: 'clinical_import',
+      },
+      {
+        entryDate: '2026-11-28',
+        measurements: { weight: 80.9 },
+        source: 'clinical_import',
+      },
     ]);
   });
 
@@ -2042,8 +2287,16 @@ describe('check-in handlers with clinical_import weight and height', () => {
     expect(
       measurementRepository.bulkUpsertCheckInMeasurements
     ).toHaveBeenCalledWith('user-1', 'actor-1', [
-      { entryDate: '2026-11-27', measurements: { weight: 81.0 } },
-      { entryDate: '2026-11-28', measurements: { weight: 80.0 } },
+      {
+        entryDate: '2026-11-27',
+        measurements: { weight: 81.0 },
+        source: 'clinical_import',
+      },
+      {
+        entryDate: '2026-11-28',
+        measurements: { weight: 80.0 },
+        source: 'manual',
+      },
     ]);
   });
 
@@ -2085,4 +2338,31 @@ describe('check-in handlers with clinical_import weight and height', () => {
       measurementRepository.bulkUpsertCheckInMeasurements
     ).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['weight', 'kg', 80, 90],
+    ['height', 'cm', 178, 180],
+  ])(
+    'imports a clinical %s when the other record that day has an invalid source',
+    async (type, unit, clinical, other) => {
+      const outcomes = await weightHandler.handleBatch!(
+        [
+          prepared({ type, value: clinical, unit, source: 'clinical_import' }),
+          prepared({ type, value: other, unit, source: 42 }),
+        ],
+        ctx
+      );
+
+      expect(outcomes.map((o) => o.status)).toEqual(['success', 'error']);
+      expect(
+        measurementRepository.bulkUpsertCheckInMeasurements
+      ).toHaveBeenCalledWith('user-1', 'actor-1', [
+        {
+          entryDate: '2026-11-27',
+          measurements: { [type]: clinical },
+          source: 'clinical_import',
+        },
+      ]);
+    }
+  );
 });

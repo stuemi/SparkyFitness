@@ -12,10 +12,18 @@ const ICON_MAP = {
   // Navigation
   'chevron-down': { sf: 'chevron.down', ion: 'chevron-down' },
   'chevron-up': { sf: 'chevron.up', ion: 'chevron-up' },
+  'chevron-double-down': { mci: 'chevron-double-down' },
+  'chevron-double-up': { mci: 'chevron-double-up' },
   'chevron-forward': { sf: 'chevron.right', ion: 'chevron-forward' },
   'chevron-back': { sf: 'chevron.left', ion: 'chevron-back' },
   'chevron-expand': { sf: 'chevron.up.chevron.down', ion: 'chevron-expand' },
+  'page-home': { sf: 'house', ion: 'home-outline' },
+  'page-person': { sf: 'person', ion: 'person-outline' },
+  'page-moon': { sf: 'moon', ion: 'moon-outline' },
+  'page-activity': { sf: 'waveform.path.ecg', ion: 'pulse-outline' },
+  'page-fitness': { sf: 'figure.run', ion: 'walk-outline' },
   journal: { sf: 'square.and.pencil', ion: 'journal-outline' },
+  notifications: { sf: 'bell', ion: 'notifications-outline' },
 
   // Actions
   expand: { sf: 'arrow.up.left.and.arrow.down.right', ion: 'expand-outline' },
@@ -102,6 +110,10 @@ const ICON_MAP = {
   'help-circle': { sf: 'questionmark.circle', ion: 'help-circle-outline' },
   wrench: { sf: 'wrench', ion: 'build-outline' },
   globe: { sf: 'globe', ion: 'globe-outline' },
+  comment: { sf: 'bubble.left', ion: 'chatbubble-outline' },
+  like: { sf: 'heart', ion: 'heart-outline' },
+  'like-filled': { sf: 'heart.fill', ion: 'heart' },
+  bell: { sf: 'bell', ion: 'notifications-outline' },
   people: { sf: 'person.2.fill', ion: 'people' },
   wifi: { sf: 'wifi', ion: 'wifi-outline' },
   nfc: { sf: 'wave.3.right.circle', ion: 'radio-outline' },
@@ -140,6 +152,7 @@ const ICON_MAP = {
   'exercise-yoga': { sf: 'figure.yoga', ion: 'body-outline' },
   // Neither SF Symbols nor Ionicons draw a tooth, so both platforms use the
   // Material Community glyph (`mci`); `sf`/`ion` stay for the type's shape.
+  bowel: { sf: 'toilet', ion: 'water-outline', mci: 'toilet' },
   'oral-care': { sf: 'mouth', ion: 'happy-outline', mci: 'tooth-outline' },
   'exercise-tennis': { sf: 'figure.tennis', ion: 'tennisball-outline' },
   'exercise-basketball': { sf: 'figure.basketball', ion: 'basketball-outline' },
@@ -180,9 +193,12 @@ const ICON_MAP = {
   'cycling-rest': { sf: 'moon', ion: 'moon-outline' },
   'watch-settings': { sf: 'applewatch', ion: 'watch-outline' },
   'app-settings': { sf: 'slider.horizontal.3', ion: 'options-outline' },
+  'app-shortcuts': { sf: 'square.stack.3d.up', ion: 'apps-outline' },
+  pin: { sf: 'pin', ion: 'pin-outline' },
   'feature-settings': { sf: 'switch.2', ion: 'toggle-outline' },
   'lab-results': { sf: 'flask', ion: 'flask-outline' },
   immunizations: { sf: 'syringe', ion: 'medkit-outline' },
+  injuries: { sf: 'bandage', ion: 'bandage-outline' },
   'blood-pressure': {
     sf: 'gauge.with.dots.needle.bottom.50percent',
     ion: 'speedometer-outline',
@@ -194,12 +210,24 @@ const ICON_MAP = {
   // AI features
   sparkles: { sf: 'sparkles', ion: 'sparkles' },
 
+  // Achievement badges
+  medal: { mci: 'medal' },
+  mountain: { mci: 'image-filter-hdr' },
+  snowflake: { mci: 'snowflake' },
+  flower: { mci: 'flower' },
+  shapes: { mci: 'shape' },
+  handshake: { mci: 'handshake' },
+  footprints: { mci: 'shoe-print' },
+  protein: { mci: 'food-steak' },
+
   // Biometrics/Security
   fingerprint: { sf: 'touchid', ion: 'finger-print-outline' },
   'lock-closed': { sf: 'lock.fill', ion: 'lock-closed-outline' },
   'lock-open': { sf: 'lock.open', ion: 'lock-open-outline' },
+  // The network shape means public sharing; 'share' (box and arrow) sends
+  // something out of the app.
   'share-public': {
-    sf: 'square.and.arrow.up',
+    sf: 'point.3.connected.trianglepath.dotted',
     ion: 'share-social-outline',
     useIoniconOnIOS: true,
   },
@@ -224,6 +252,7 @@ const ICON_MAP = {
   'sleep-score': { sf: 'star.fill', ion: 'star' },
   spo2: { sf: 'lungs.fill', ion: 'pulse' },
   'heart-rate': { sf: 'heart.fill', ion: 'heart' },
+  'heart-variability': { sf: 'waveform.path.ecg', ion: 'pulse-outline' },
   'skin-temperature': { sf: 'thermometer.medium', ion: 'thermometer-outline' },
 } as const;
 

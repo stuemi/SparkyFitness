@@ -1,3 +1,9 @@
+import type { PoolClient } from 'pg';
+import {
+  captureSessionCalorieLinkWithClient,
+  clearCalorieLinksForPresetEntryWithClient,
+  restoreSessionCalorieLinkWithClient,
+} from './exerciseCalorieLinkService.js';
 import { getClient } from '../db/poolManager.js';
 import exerciseRepository from '../models/exerciseRepository.js';
 import exerciseDb from '../models/exercise.js';
@@ -10,6 +16,7 @@ import preferenceRepository from '../models/preferenceRepository.js';
 import workoutPresetRepository from '../models/workoutPresetRepository.js';
 import { v4 as uuidv4 } from 'uuid';
 import { log } from '../config/logging.js';
+import type { LibraryDeleteMode } from '../utils/libraryDeleteMode.js';
 import { isUniqueViolationOn } from '../utils/uniqueViolation.js';
 import { noteExerciseAdopted } from '../utils/exerciseImportOwnership.js';
 import wgerService from '../integrations/wger/wgerService.js';
@@ -37,6 +44,9 @@ import {
   parseCsv,
   DEFAULT_CSV_FORMAT,
   PROGRESSION_HISTORY_SESSIONS,
+  plannedTargetsFromTemplate,
+  resolveExerciseModality,
+  type TemplateSetTargets,
   type ActivitySport,
   type CreateExerciseEntryRequest,
   type CreatePresetSessionRequest,
@@ -141,29 +151,62 @@ function assertImportImageLimits(rows: readonly { images?: unknown }[]): void {
   }
 }
 
+/**
+ * A row of the exercise list and search queries in `models/exercise.ts`,
+ * which returns them untyped; the JSON columns may arrive parsed or as text.
+ * `tags` is set on every row these service functions return.
+ */
+interface ExerciseListRow {
+  id: string;
+  name: string;
+  category?: string | null;
+  force?: string | null;
+  level?: string | null;
+  mechanic?: string | null;
+  equipment?: string[] | string | null;
+  primary_muscles?: string[] | string | null;
+  secondary_muscles?: string[] | string | null;
+  instructions?: string[] | string | null;
+  images?: string[] | string | null;
+  calories_per_hour?: number | null;
+  description?: string | null;
+  user_id?: string | null;
+  is_custom?: boolean | null;
+  shared_with_public?: boolean | null;
+  modality?: string | null;
+  tags?: string[];
+}
+
+/**
+ * An exercise list row with the tags saying why the signed-in person sees it:
+ * `private` (their own), `public`, or `family` (shared through family access).
+ */
+function withOwnershipTags(
+  exercise: ExerciseListRow,
+  authenticatedUserId: string
+): ExerciseListRow {
+  const tags: string[] = [];
+  const isOwner = exercise.user_id === authenticatedUserId;
+  if (isOwner) tags.push('private');
+  if (exercise.shared_with_public) tags.push('public');
+  if (!isOwner && !exercise.shared_with_public) tags.push('family');
+  return { ...exercise, tags };
+}
+
 async function getExercisesWithPagination(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  authenticatedUserId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  targetUserId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  searchTerm: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  categoryFilter: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ownershipFilter: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  equipmentFilter: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  muscleGroupFilter: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  currentPage: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  itemsPerPage: any
+  authenticatedUserId: string,
+  targetUserId: string,
+  searchTerm: string | undefined,
+  categoryFilter: string | undefined,
+  ownershipFilter: string | undefined,
+  equipmentFilter: string[],
+  muscleGroupFilter: string[],
+  currentPage: string | undefined,
+  itemsPerPage: string | undefined
 ) {
   try {
-    const limit = parseInt(itemsPerPage, 10) || 10;
-    const offset = ((parseInt(currentPage, 10) || 1) - 1) * limit;
+    const limit = Number.parseInt(itemsPerPage ?? '', 10) || 10;
+    const offset = ((Number.parseInt(currentPage ?? '', 10) || 1) - 1) * limit;
     const [exercises, totalCount] = await Promise.all([
       exerciseDb.getExercisesWithPagination(
         targetUserId,
@@ -184,23 +227,10 @@ async function getExercisesWithPagination(
         muscleGroupFilter
       ),
     ]);
-    const taggedExercises = await Promise.all(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      exercises.map(async (exercise: any) => {
-        const tags = [];
-        const isOwner = exercise.user_id === authenticatedUserId;
-        if (isOwner) {
-          tags.push('private');
-        }
-        if (exercise.shared_with_public) {
-          tags.push('public');
-        }
-        if (!isOwner && !exercise.shared_with_public) {
-          // If not owned and not public, it must be visible due to family access
-          tags.push('family');
-        }
-        return { ...exercise, tags };
-      })
+    // The repository returns its rows untyped.
+    const rows: ExerciseListRow[] = exercises;
+    const taggedExercises = rows.map((exercise) =>
+      withOwnershipTags(exercise, authenticatedUserId)
     );
     return { exercises: taggedExercises, totalCount };
   } catch (error) {
@@ -213,16 +243,11 @@ async function getExercisesWithPagination(
   }
 }
 async function searchExercises(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  authenticatedUserId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  name: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  targetUserId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  equipmentFilter: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  muscleGroupFilter: any
+  authenticatedUserId: string,
+  name: string | null | undefined,
+  targetUserId: string,
+  equipmentFilter: string[] | null | undefined,
+  muscleGroupFilter: string[] | null | undefined
 ) {
   try {
     const exercises = await exerciseDb.searchExercises(
@@ -231,22 +256,10 @@ async function searchExercises(
       equipmentFilter,
       muscleGroupFilter
     );
-    const taggedExercises = await Promise.all(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      exercises.map(async (exercise: any) => {
-        const tags = [];
-        const isOwner = exercise.user_id === authenticatedUserId;
-        if (isOwner) {
-          tags.push('private');
-        }
-        if (exercise.shared_with_public) {
-          tags.push('public');
-        }
-        if (!isOwner && !exercise.shared_with_public) {
-          tags.push('family');
-        }
-        return { ...exercise, tags };
-      })
+    // The repository returns its rows untyped.
+    const rows: ExerciseListRow[] = exercises;
+    const taggedExercises = rows.map((exercise) =>
+      withOwnershipTags(exercise, authenticatedUserId)
     );
     return taggedExercises;
   } catch (error) {
@@ -259,20 +272,13 @@ async function searchExercises(
   }
 }
 async function searchExercisesPaginated(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  authenticatedUserId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  name: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  targetUserId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  equipmentFilter: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  muscleGroupFilter: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  limit: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  offset: any
+  authenticatedUserId: string,
+  name: string | null | undefined,
+  targetUserId: string,
+  equipmentFilter: string[] | null | undefined,
+  muscleGroupFilter: string[] | null | undefined,
+  limit: number,
+  offset: number
 ) {
   try {
     const { exercises, totalCount } = await exerciseDb.searchExercisesPaginated(
@@ -283,22 +289,10 @@ async function searchExercisesPaginated(
       limit,
       offset
     );
-    const taggedExercises = await Promise.all(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      exercises.map(async (exercise: any) => {
-        const tags = [];
-        const isOwner = exercise.user_id === authenticatedUserId;
-        if (isOwner) {
-          tags.push('private');
-        }
-        if (exercise.shared_with_public) {
-          tags.push('public');
-        }
-        if (!isOwner && !exercise.shared_with_public) {
-          tags.push('family');
-        }
-        return { ...exercise, tags };
-      })
+    // The repository returns its rows untyped.
+    const rows: ExerciseListRow[] = exercises;
+    const taggedExercises = rows.map((exercise) =>
+      withOwnershipTags(exercise, authenticatedUserId)
     );
     return { exercises: taggedExercises, totalCount };
   } catch (error) {
@@ -936,7 +930,11 @@ async function deleteExerciseEntry(authenticatedUserId: string, id: string) {
     if (!entry) {
       throw new Error('Exercise entry not found.'); // Should not happen if entryOwnerId was found
     }
-    const success = await exerciseEntryDb.deleteExerciseEntry(id, entryOwnerId);
+    const success = await exerciseEntryDb.deleteExerciseEntry(
+      id,
+      entryOwnerId,
+      true
+    );
     if (!success) {
       throw new Error('Exercise entry not found or not authorized to delete.');
     }
@@ -1032,19 +1030,10 @@ async function updateExercise(
  *
  * In every mode another user's diary is left alone.
  */
-type ExerciseDeleteMode = 'hide' | 'delete' | 'delete_with_history';
-const EXERCISE_DELETE_MODES: ExerciseDeleteMode[] = [
-  'hide',
-  'delete',
-  'delete_with_history',
-];
-function isExerciseDeleteMode(value: unknown): value is ExerciseDeleteMode {
-  return EXERCISE_DELETE_MODES.includes(value as ExerciseDeleteMode);
-}
 async function deleteExercise(
   authenticatedUserId: string,
   exerciseId: string,
-  mode: ExerciseDeleteMode = 'delete',
+  mode: LibraryDeleteMode = 'delete',
   currentClientDate?: string
 ) {
   log(
@@ -1062,6 +1051,17 @@ async function deleteExercise(
         `deleteExercise: Exercise ${exerciseId} not found for user ${authenticatedUserId}.`
       );
       throw new Error('Exercise not found.');
+    }
+    // Hiding runs as the owner, so a public exercise must not be hidden or
+    // deleted by anyone else.
+    if (exerciseOwnerId !== authenticatedUserId) {
+      log(
+        'warn',
+        `deleteExercise: User ${authenticatedUserId} forbidden from deleting exercise ${exerciseId} owned by ${exerciseOwnerId}.`
+      );
+      throw new Error(
+        'Forbidden: You do not have permission to delete this exercise.'
+      );
     }
 
     if (mode === 'hide') {
@@ -1133,48 +1133,6 @@ async function deleteExercise(
     log(
       'error',
       `Error deleting exercise ${exerciseId} by user ${authenticatedUserId} in exerciseService:`,
-      error
-    );
-    throw error;
-  }
-}
-async function getExerciseEntriesByDate(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  authenticatedUserId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  targetUserId: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  selectedDate: any
-) {
-  try {
-    if (!targetUserId) {
-      log(
-        'error',
-        'getExerciseEntriesByDate: targetUserId is undefined. Returning empty array.'
-      );
-      return [];
-    }
-    // Use the exerciseEntryDb directly to avoid circular dependency where exerciseRepository
-    // may not have fully exported its properties yet at runtime.
-    const entries = await exerciseEntryDb.getExerciseEntriesByDate(
-      targetUserId,
-      selectedDate
-    );
-    if (!entries || entries.length === 0) {
-      return [];
-    }
-    // exerciseEntryDb.getExerciseEntriesByDate already attaches `activity_details` per
-    // entry/preset via a single batched query, with raw provider sync dumps
-    // (full_activity_data/full_workout_data) stripped of their payload. Previously this
-    // function re-fetched activity details per entry (N+1 queries) and, worse, used
-    // getActivityDetailsByEntryOrPresetId — which does NOT strip the raw dump — so it
-    // silently re-inflated every diary response with the full Garmin JSON blob this
-    // fix removes. Do not re-fetch here.
-    return entries;
-  } catch (error) {
-    log(
-      'error',
-      `Error fetching exercise entries for user ${targetUserId} on ${selectedDate} by ${authenticatedUserId}:`,
       error
     );
     throw error;
@@ -2302,13 +2260,41 @@ function stampAutosaveMutationReceiptDetailData(
   return sanitized;
 }
 
+/** Preset exercises with each cardio set's targets kept as its plan (#4344). */
+function withPlannedTargets<
+  T extends {
+    modality?: string | null;
+    category?: string | null;
+    sets?: TemplateSetTargets[] | null;
+  },
+>(exercises: T[]) {
+  return exercises.map((exercise) => {
+    const modality = resolveExerciseModality(
+      exercise.modality,
+      exercise.category ?? null
+    );
+    return {
+      ...exercise,
+      sets: (exercise.sets ?? []).map((set) => ({
+        ...set,
+        planned: plannedTargetsFromTemplate(set, modality),
+      })),
+    };
+  });
+}
+
 async function createGroupedWorkoutSession(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   userId: any,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   actingUserId: any,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  sessionData: any
+  sessionData: any,
+  /** Runs inside the create's transaction, so it commits or fails with it. */
+  beforeCommit?: (
+    client: PoolClient,
+    session: PresetSessionResponse
+  ) => Promise<void>
 ) {
   assertExerciseWriteBounds(sessionData, 'Workout session');
   const client = await getClient(userId);
@@ -2366,7 +2352,9 @@ async function createGroupedWorkoutSession(
       // client-authored session, unlike a pure workout_preset_id start
       // (source 'Workout Preset', not in EDITABLE_SOURCES).
       exerciseDefinitions =
-        exercises !== undefined ? exercises : workoutPreset.exercises || [];
+        exercises !== undefined
+          ? exercises
+          : withPlannedTargets(workoutPreset.exercises || []);
       assertExerciseWriteBounds(
         { exercises: exerciseDefinitions },
         'Workout session'
@@ -2441,6 +2429,9 @@ async function createGroupedWorkoutSession(
       userId,
       presetEntry.id
     );
+    if (beforeCommit && groupedSession) {
+      await beforeCommit(client, groupedSession);
+    }
     await client.query('COMMIT');
     return groupedSession;
   } catch (error) {
@@ -2553,6 +2544,16 @@ async function updateGroupedWorkoutSession(
       );
     }
     const targetEntryDate = updateData.entry_date || existingSession.entry_date;
+    if (targetEntryDate !== existingSession.entry_date) {
+      // Moving the session ends its link. Cleared before the capture below, so
+      // the edit does not put the moved entries back in it.
+      await captureSessionCalorieLinkWithClient(client, userId, presetEntryId);
+      await clearCalorieLinksForPresetEntryWithClient(
+        client,
+        userId,
+        presetEntryId
+      );
+    }
     if (updateData.exercises !== undefined) {
       if (!canEditGroupedWorkout(existingSession.source)) {
         throw createServiceError(
@@ -2560,6 +2561,13 @@ async function updateGroupedWorkoutSession(
           'Nested exercise editing is only supported for manual, sparky, or workout plan sessions.'
         );
       }
+
+      // A linked session stays linked while exercises are added or removed.
+      const calorieLink = await captureSessionCalorieLinkWithClient(
+        client,
+        userId,
+        presetEntryId
+      );
 
       const incomingExercises = updateData.exercises;
       // Any stable entry UUID is enough to reconcile in place. New
@@ -2728,6 +2736,14 @@ async function updateGroupedWorkoutSession(
             ex.sets || []
           );
         }
+      }
+      if (calorieLink) {
+        await restoreSessionCalorieLinkWithClient(
+          client,
+          userId,
+          presetEntryId,
+          calorieLink
+        );
       }
     } else if (
       updateData.entry_date !== undefined &&
@@ -3228,9 +3244,7 @@ export { updateExerciseEntry };
 export { deleteExerciseEntry };
 export { updateExercise };
 export { deleteExercise };
-export { isExerciseDeleteMode };
-export type { ExerciseDeleteMode };
-export { getExerciseEntriesByDate };
+export type { LibraryDeleteMode as ExerciseDeleteMode };
 export { addFreeExerciseDBExerciseToUserExercises };
 export { getSuggestedExercises };
 export { searchExternalExercises };
@@ -3269,8 +3283,6 @@ export default {
   deleteExerciseEntry,
   updateExercise,
   deleteExercise,
-  isExerciseDeleteMode,
-  getExerciseEntriesByDate,
   addFreeExerciseDBExerciseToUserExercises,
   getSuggestedExercises,
   searchExternalExercises,

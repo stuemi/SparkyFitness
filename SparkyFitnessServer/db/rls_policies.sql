@@ -24,14 +24,18 @@ BEGIN
   FOR table_name IN SELECT unnest(ARRAY[
     'ai_service_settings',
     'check_in_measurements',
+    'check_in_measurement_sources',
     'check_in_photos',
     'custom_categories',
     'custom_measurements',
     'lab_markers',
+    'lab_marker_aliases',
+    'lab_marker_names',
     'lab_results',
     'lab_reports',
     'immunizations',
     'exercise_entries',
+    'workout_link_memories',
     'exercise_entry_sets',
     'exercise_entry_activity_details',
     'exercises',
@@ -41,11 +45,13 @@ BEGIN
     'food_entries',
     'food_entry_meals',
     'meal_copy_operations',
+    'measurement_sources_seen',
     'food_favorites',
     'food_source_sync_jobs',
     'food_source_sync_job_items',
     'food_variants',
     'foods',
+    'garmin_exercise_links',
     'garmin_water_pushes',
     'garmin_weight_pushes',
     'goal_presets',
@@ -58,19 +64,29 @@ BEGIN
     'meal_types',
     'mood_entries',
     'mindfulness_sessions',
+    'breathing_patterns',
     'oral_care_sessions',
     'run_programs',
     'run_goals',
+    'races',
+    'training_blocks',
     'shoes',
     'bikes',
     'bike_components',
     'plate_inventories',
+    'plate_bars',
+    'exercise_movement_guides',
     'gym_machines',
+    'exercise_equipment_links',
     'custom_reports',
     'user_webhooks',
     'lab_report_scan_jobs',
     'action_tags',
     'shopping_list_items',
+    'injuries',
+    'injury_checkins',
+    'meal_share_links',
+    'meal_share_redemptions',
     'custom_run_programs',
     'fitness_tests',
     'routes',
@@ -81,6 +97,7 @@ BEGIN
     'profiles',
     'rate_limit',
     'sparky_chat_history',
+    'sparky_chats',
     'food_assistant_preferences',
     'food_assistant_tasks',
     'food_assistant_operations',
@@ -88,6 +105,13 @@ BEGIN
     'user_coaches',
     'coach_nudges',
     'admin_activity_logs',
+    'account_invites',
+    'child_accounts',
+    'child_account_parents',
+    'account_recovery_codes',
+    'account_recovery_contacts',
+    'account_recovery_requests',
+    'account_security_events',
     'api_key',
     'jwks',
     'oauth_client',
@@ -121,6 +145,7 @@ BEGIN
     'workout_preset_exercises',
     'workout_presets',
     'sleep_entries',
+    'recovery_v4_morning_snapshots',
     'sleep_entry_stages',
     'fasting_logs',
     'user_custom_nutrients',
@@ -129,6 +154,7 @@ BEGIN
     'user_dashboard_layouts',
     'sleep_need_calculations',
     'daily_sleep_need',
+    'daily_walking_loads',
     'day_classification_cache',
     'medications',
     'medication_schedules',
@@ -143,6 +169,8 @@ BEGIN
     'symptom_entry_treatments',
     'symptom_entry_photos',
     'symptom_free_days',
+    'bowel_movements',
+    'bowel_no_movement_days',
     'cycle_settings',
     'cycle_daily_entries',
     'cycles',
@@ -159,7 +187,9 @@ BEGIN
     'passkey_registration_tickets',
     'exercise_entry_laps',
     'exercise_entry_gps_points',
+    'exercise_entry_map_lines',
     'exercise_entry_distance_series',
+    'exercise_entry_edits',
     'exercise_entry_hr_zones',
     'workout_feedback',
     'health_metric_samples',
@@ -172,7 +202,26 @@ BEGIN
     'challenge_activity_cards',
     'challenge_results',
     'challenge_rule_changes',
-    'challenge_score_queue'
+    'challenge_score_queue',
+    'xp_profile',
+    'xp_daily',
+    'xp_weekly',
+    'xp_bests',
+    'user_badges',
+    'award_events',
+    'xp_score_queue',
+    'xp_leaderboard_members',
+    'social_profiles',
+    'social_follows',
+    'social_blocks',
+    'social_posts',
+    'social_post_attachments',
+    'social_post_photos',
+    'social_comments',
+    'social_likes',
+    'social_saves',
+    'social_notifications',
+    'social_reports'
   ]::text[])
   LOOP
     EXECUTE 'ALTER TABLE public.' || quote_ident(table_name) || ' ENABLE ROW LEVEL SECURITY;';
@@ -496,6 +545,24 @@ AS $function$
   );
 $function$;
 
+-- Meal share links: the one live link whose code hashes to p_code_hash, for
+-- the person opening it. SECURITY DEFINER because the row belongs to the
+-- link's owner (owner-only policy); it answers only for an exact sha256 of a
+-- 128-bit code, only while the link is live, and never returns the stored
+-- (encrypted) code. The row is held FOR SHARE until the caller's transaction
+-- ends, so a copy that read it finishes before the owner's stop or new link.
+CREATE OR REPLACE FUNCTION public.meal_share_link_by_hash(p_code_hash text)
+RETURNS TABLE (meal_id uuid, user_id uuid, snapshot jsonb, expires_at timestamptz)
+LANGUAGE sql VOLATILE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT l.meal_id, l.user_id, l.snapshot, l.expires_at
+    FROM public.meal_share_links l
+   WHERE l.code_hash = p_code_hash
+     AND l.expires_at > NOW()
+     FOR SHARE;
+$function$;
+
 -- Foods: which of these foods, all owned by the current profile, does another
 -- account still use (a family member logged, planned or saved one in their
 -- own account, or put it on an action tag)? merge_foods refuses to merge such
@@ -557,6 +624,8 @@ AS $function$
       OR EXISTS (SELECT 1 FROM public.workout_plan_template_assignments a
                    JOIN public.workout_plan_templates t ON t.id = a.template_id
                   WHERE a.exercise_id = x.id AND t.user_id <> x.user_id)
+      OR EXISTS (SELECT 1 FROM public.exercise_movement_guides g
+                  WHERE g.exercise_id = x.id AND g.user_id <> x.user_id)
     )
   ORDER BY x.id;
 $function$;
@@ -746,12 +815,22 @@ USING (
 SELECT create_owner_policy('api_key', 'reference_id');
 SELECT create_owner_policy('user_oidc_links');
 SELECT create_owner_policy('sparky_chat_history');
+SELECT create_owner_policy('sparky_chats');
 SELECT create_owner_policy('food_assistant_preferences');
 SELECT create_owner_policy('food_assistant_tasks');
 SELECT create_owner_policy('food_assistant_operations');
 SELECT create_owner_policy('coach_profile');
 SELECT create_owner_policy('user_coaches');
 SELECT create_owner_policy('coach_nudges');
+
+-- Fixed mornings are private and cannot be updated. The owner can purge
+-- imported data by source. Account deletion cascades through the foreign key.
+CREATE POLICY owner_select_policy ON public.recovery_v4_morning_snapshots FOR SELECT TO PUBLIC
+USING (user_id = authenticated_user_id() AND user_id = current_user_id());
+CREATE POLICY owner_insert_policy ON public.recovery_v4_morning_snapshots FOR INSERT TO PUBLIC
+WITH CHECK (user_id = authenticated_user_id() AND user_id = current_user_id());
+CREATE POLICY owner_delete_policy ON public.recovery_v4_morning_snapshots FOR DELETE TO PUBLIC
+USING (user_id = authenticated_user_id() AND user_id = current_user_id());
 
 -- Profiles: delegates can read (with any meaningful permission) but only owner can write.
 -- Delegates do not need to modify another user's profile to manage their diary.
@@ -774,6 +853,7 @@ CREATE POLICY modify_policy ON public.profiles FOR ALL TO PUBLIC USING (authenti
 -- use_move_ring_active_calories inherits the existing preference read/write rules.
 -- default_temperature_unit inherits the existing preference read/write rules.
 -- running_critical_power_watts inherits the existing preference read/write rules.
+-- cycling_ftp_watts inherits the existing preference read/write rules.
 -- oral_care_daily_target and oral_care_target_seconds inherit the existing preference read/write rules.
 -- bac_distribution_formula, bac_elimination_rate and bac_display_unit inherit the existing preference read/write rules.
 -- feature_choices (optional features per platform, #3487) inherits the existing preference read/write rules.
@@ -830,6 +910,14 @@ WITH CHECK (admin_user_id = current_user_id() AND is_admin());
 
 -- Diary access tables
 SELECT create_checkin_policy('check_in_measurements');
+SELECT create_checkin_policy('check_in_measurement_sources');
+-- Sources available to rank: only the owner ranks them, so only the owner reads
+-- them. A synced body measurement (check-in) and a synced Active Calories total
+-- (diary) both add to it, so a delegate who may write either may add a source.
+CREATE POLICY select_policy ON public.measurement_sources_seen FOR SELECT TO PUBLIC
+USING (authenticated_user_id() = user_id);
+CREATE POLICY insert_policy ON public.measurement_sources_seen FOR INSERT TO PUBLIC
+WITH CHECK (has_diary_access(user_id) OR has_family_access(user_id, 'can_manage_checkin'));
 SELECT create_checkin_policy('check_in_photos');
 -- Custom categories/measurements are surfaced through the check-in feature and
 -- every /measurements route is guarded by checkPermissionMiddleware('checkin'),
@@ -935,6 +1023,7 @@ WITH CHECK (
   )
 );
 SELECT create_diary_policy('exercise_entries');
+SELECT create_diary_policy('workout_link_memories');
 -- Running shoes belong to the exercise diary, so diary delegates manage them.
 SELECT create_diary_policy('shoes');
 -- Bikes and their components are the same kind of equipment: diary delegates manage them.
@@ -942,9 +1031,13 @@ SELECT create_diary_policy('bikes');
 SELECT create_diary_policy('bike_components');
 -- Plate inventories are the person's own gear: owner-only, no delegates.
 SELECT create_owner_policy('plate_inventories');
+SELECT create_owner_policy('plate_bars');
 -- Gym machines (#3990) are exercise gear like shoes: diary delegates manage
 -- them, report viewers read them.
 SELECT create_diary_policy('gym_machines');
+-- Which bar or plate-loaded machine a person uses for an exercise: their own
+-- plate calculator setting, owner-only like the plate inventory.
+SELECT create_owner_policy('exercise_equipment_links');
 -- Saved report definitions are the person's own: owner-only, no delegates.
 SELECT create_owner_policy('custom_reports');
 SELECT create_owner_policy('user_webhooks');
@@ -956,6 +1049,18 @@ SELECT create_owner_policy('food_source_sync_job_items');
 -- owner-only: a delegate must not define an action that logs on the owner's behalf.
 SELECT create_owner_policy('action_tags');
 SELECT create_owner_policy('shopping_list_items');
+SELECT create_owner_policy('daily_walking_loads');
+-- Injuries and pain ratings are sensitive health notes: owner-only.
+SELECT create_owner_policy('injuries');
+SELECT create_owner_policy('injury_checkins');
+-- Movement guides describe the person's own body (#2758): owner-only.
+SELECT create_owner_policy('exercise_movement_guides');
+-- Meal share links: owner-only. Opening a link is done by the server, which
+-- reads the one row whose code hash matches and copies its snapshot into the
+-- opener's own library under their own context.
+SELECT create_owner_policy('meal_share_links');
+-- Which copy a person got from a link: their own rows only.
+SELECT create_owner_policy('meal_share_redemptions');
 -- Custom policy for exercise_entries to allow access if linked to an owned exercise_preset_entry
 CREATE POLICY select_exercise_preset_entry_linked_policy ON public.exercise_entries FOR SELECT TO PUBLIC
 USING (
@@ -1051,9 +1156,13 @@ SELECT create_owner_policy('pregnancy_checklist_state');
 SELECT create_owner_policy('health_appointments');
 SELECT create_owner_policy('run_programs');
 SELECT create_owner_policy('run_goals');
+SELECT create_owner_policy('races');
+SELECT create_owner_policy('training_blocks');
 SELECT create_owner_policy('custom_run_programs');
 -- Running fitness tests (5K, 30-minute run, Cooper) and the paces they gave: personal training data, owner-only.
 SELECT create_owner_policy('fitness_tests');
+-- Lines of the activity map show where someone lives, so unlike the tracks they come from they are never delegated.
+SELECT create_owner_policy('exercise_entry_map_lines');
 -- Recipe integration provenance and source-food mappings are never delegated.
 SELECT create_owner_policy('recipe_imports');
 SELECT create_owner_policy('recipe_food_mappings');
@@ -1064,6 +1173,8 @@ SELECT create_owner_policy('intervals_nutrition_pushes');
 SELECT create_owner_policy('garmin_weight_pushes');
 -- Garmin water push log: owner-only, never shared.
 SELECT create_owner_policy('garmin_water_pushes');
+-- Exercises sent to Garmin under each Garmin code: owner-only, never shared.
+SELECT create_owner_policy('garmin_exercise_links');
 
 -- User-defined mood tags. Mood is check-in data (mood_entries uses the check-in
 -- policy), and custom check-in definitions like custom_categories are shared with
@@ -1071,11 +1182,14 @@ SELECT create_owner_policy('garmin_water_pushes');
 -- consistency (a delegate managing the owner's check-in sees the owner's moods).
 SELECT create_checkin_policy('user_custom_moods');
 SELECT create_checkin_policy('mindfulness_sessions');
+SELECT create_checkin_policy('breathing_patterns');
 -- Oral care (brushing, flossing, ...) is check-in data like mindfulness (#1862).
 SELECT create_checkin_policy('oral_care_sessions');
 -- Lab results are check-in data. Built-in markers live in @workspace/shared; only a
 -- user's own markers and their results are stored, both under the check-in policy.
 SELECT create_checkin_policy('lab_markers');
+SELECT create_checkin_policy('lab_marker_aliases');
+SELECT create_checkin_policy('lab_marker_names');
 SELECT create_checkin_policy('lab_results');
 SELECT create_checkin_policy('lab_reports');
 -- Immunization records (#2765) are check-in data like lab results.
@@ -1098,6 +1212,7 @@ WITH CHECK (EXISTS (SELECT 1 FROM public.exercise_entries ee WHERE ee.id = exerc
 SELECT create_diary_policy('exercise_entry_laps');
 SELECT create_diary_policy('exercise_entry_gps_points');
 SELECT create_diary_policy('exercise_entry_distance_series');
+SELECT create_diary_policy('exercise_entry_edits');
 SELECT create_diary_policy('exercise_entry_hr_zones');
 
 SELECT create_checkin_policy('health_metric_samples');
@@ -1157,11 +1272,40 @@ USING (
 
 CREATE POLICY select_policy ON public.family_access FOR SELECT TO PUBLIC
 USING (authenticated_user_id() = owner_user_id OR authenticated_user_id() = family_user_id);
+-- Parent links are written only by the server. A child under 18 cannot start or
+-- widen a share; they can switch one off or delete it.
 CREATE POLICY insert_policy ON public.family_access FOR INSERT TO PUBLIC
-WITH CHECK (authenticated_user_id() = owner_user_id);
-CREATE POLICY modify_policy ON public.family_access FOR ALL TO PUBLIC
-USING (authenticated_user_id() = owner_user_id)
-WITH CHECK (authenticated_user_id() = owner_user_id);
+WITH CHECK (
+  authenticated_user_id() = owner_user_id
+  AND NOT is_parent_link
+  AND NOT is_restricted_child(owner_user_id)
+);
+CREATE POLICY update_policy ON public.family_access FOR UPDATE TO PUBLIC
+USING (authenticated_user_id() = owner_user_id AND NOT is_parent_link)
+WITH CHECK (
+  authenticated_user_id() = owner_user_id
+  AND NOT is_parent_link
+  AND (NOT is_active OR NOT is_restricted_child(owner_user_id))
+);
+CREATE POLICY delete_policy ON public.family_access FOR DELETE TO PUBLIC
+USING (authenticated_user_id() = owner_user_id AND NOT is_parent_link);
+
+-- Account management (#3006): read your own rows. Every write goes through the
+-- server after its own checks, so there is no write policy.
+CREATE POLICY admin_only_select ON public.account_invites FOR SELECT TO PUBLIC
+USING (is_admin());
+CREATE POLICY select_policy ON public.child_accounts FOR SELECT TO PUBLIC
+USING (authenticated_user_id() = child_user_id);
+CREATE POLICY select_policy ON public.child_account_parents FOR SELECT TO PUBLIC
+USING (authenticated_user_id() = child_user_id OR authenticated_user_id() = parent_user_id);
+CREATE POLICY select_policy ON public.account_recovery_codes FOR SELECT TO PUBLIC
+USING (authenticated_user_id() = user_id);
+CREATE POLICY select_policy ON public.account_recovery_contacts FOR SELECT TO PUBLIC
+USING (authenticated_user_id() = user_id OR authenticated_user_id() = contact_user_id);
+CREATE POLICY select_policy ON public.account_recovery_requests FOR SELECT TO PUBLIC
+USING (authenticated_user_id() = user_id OR authenticated_user_id() = contact_user_id);
+CREATE POLICY select_policy ON public.account_security_events FOR SELECT TO PUBLIC
+USING (authenticated_user_id() = user_id);
 
 CREATE POLICY select_policy ON public.food_entries FOR SELECT TO PUBLIC
 USING (has_diary_read_access(user_id));
@@ -1342,6 +1486,10 @@ SELECT create_symptom_policy('user_symptom_options');
 SELECT create_symptom_policy('symptom_entry_treatments');
 SELECT create_symptom_policy('symptom_entry_photos');
 SELECT create_symptom_policy('symptom_free_days');
+-- Bowel tracking (#4798) uses the symptom permission: the same data was logged
+-- as symptoms before, and check-in access must not reveal it.
+SELECT create_symptom_policy('bowel_movements');
+SELECT create_symptom_policy('bowel_no_movement_days');
 
 -- symptom_entries also stores cycle-hub symptoms (source = 'cycle'). Cycle data
 -- is owner-only (Tier 1), so those rows are hidden from every delegate even
@@ -1409,3 +1557,374 @@ CREATE POLICY select_policy ON public.challenge_rule_changes FOR SELECT TO PUBLI
 USING (is_challenge_member(challenge_id));
 -- The score queue is internal to the score job (and its trigger).
 CREATE POLICY deny_all_policy ON public.challenge_score_queue FOR ALL TO PUBLIC USING (false) WITH CHECK (false);
+
+-- =============================================================================
+-- Social
+--
+-- Every check uses authenticated_user_id(): a delegate or switched account never
+-- reads or writes Social as someone else. The helpers are SECURITY DEFINER so
+-- they can look at rows the caller cannot, and they answer yes or no only.
+-- =============================================================================
+
+-- Child accounts arrive with account management; until that function exists,
+-- nobody is a child.
+CREATE OR REPLACE FUNCTION public.social_is_child(p_user_id uuid) RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  result boolean := FALSE;
+BEGIN
+  IF to_regprocedure('public.is_restricted_child(uuid)') IS NOT NULL THEN
+    EXECUTE 'SELECT public.is_restricted_child($1)' INTO result USING p_user_id;
+  END IF;
+  RETURN COALESCE(result, FALSE);
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.social_is_member(p_user_id uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT EXISTS (SELECT 1 FROM public.social_profiles WHERE user_id = p_user_id);
+$function$;
+
+-- A block in either direction between the signed-in person and p_other.
+CREATE OR REPLACE FUNCTION public.social_is_blocked(p_other uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.social_blocks b
+    WHERE b.kind = 'block'
+      AND ((b.user_id = authenticated_user_id() AND b.target_id = p_other)
+        OR (b.user_id = p_other AND b.target_id = authenticated_user_id()))
+  );
+$function$;
+
+-- p_owner gave the signed-in person the "see my Social posts" family grant.
+CREATE OR REPLACE FUNCTION public.social_has_family_grant(p_owner uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.family_access fa
+    WHERE fa.owner_user_id = p_owner
+      AND fa.family_user_id = authenticated_user_id()
+      AND fa.is_active = TRUE
+      AND (fa.access_end_date IS NULL OR fa.access_end_date > now())
+      -- Compared as text: the owner writes this JSON, and a cast would let a
+      -- stray value fail other people's queries.
+      -- The child's link to a parent always includes it, also one made by a
+      -- server older than Social, which wrote no key. The link the other way
+      -- (parent as owner) does not: it is not the parent sharing their posts.
+      AND ((fa.is_parent_link AND public.social_is_child(fa.owner_user_id))
+           OR fa.access_permissions ->> 'can_view_social' = 'true')
+  );
+$function$;
+
+-- The one visibility rule, from a post's own columns.
+CREATE OR REPLACE FUNCTION public.social_post_row_visible(
+  p_author uuid, p_audience text, p_hidden_at timestamptz
+) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT CASE
+    WHEN p_author = authenticated_user_id() THEN TRUE
+    WHEN p_hidden_at IS NOT NULL THEN FALSE
+    WHEN NOT public.social_is_member(authenticated_user_id()) THEN FALSE
+    WHEN public.social_is_blocked(p_author) THEN FALSE
+    WHEN p_audience = 'family' THEN public.social_has_family_grant(p_author)
+    WHEN p_audience IN ('public', 'followers') THEN
+      NOT public.social_is_child(p_author)
+      AND (p_audience = 'public' OR EXISTS (
+        SELECT 1 FROM public.social_follows f
+        WHERE f.follower_id = authenticated_user_id()
+          AND f.followee_id = p_author
+          AND f.status = 'accepted'))
+    ELSE FALSE
+  END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.can_view_social_post(p_post_id uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.social_posts p
+    WHERE p.id = p_post_id
+      AND public.social_post_row_visible(p.user_id, p.audience, p.hidden_at)
+  );
+$function$;
+
+-- Every comment of a post the reader may see, also those a block hides.
+CREATE OR REPLACE FUNCTION public.social_comment_total(p_post_id uuid)
+RETURNS integer
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT COUNT(*)::int FROM public.social_comments c
+  WHERE c.post_id = p_post_id AND public.can_view_social_post(p_post_id);
+$function$;
+
+CREATE OR REPLACE FUNCTION public.social_owns_post(p_post_id uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.social_posts p
+    WHERE p.id = p_post_id AND p.user_id = authenticated_user_id()
+  );
+$function$;
+
+-- Only Everyone posts, or your own, can be re-shared.
+CREATE OR REPLACE FUNCTION public.can_repost_social_post(p_post_id uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.social_posts p
+    WHERE p.id = p_post_id
+      AND p.is_repost = FALSE
+      AND (p.user_id = authenticated_user_id()
+        OR (p.audience = 'public'
+          AND public.social_post_row_visible(p.user_id, p.audience, p.hidden_at)))
+  );
+$function$;
+
+CREATE OR REPLACE FUNCTION public.social_allows_open_follow(p_user_id uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.social_profiles
+    WHERE user_id = p_user_id AND open_follow
+  );
+$function$;
+
+-- The profile picture of a Social member, and nothing else from their profile.
+CREATE OR REPLACE FUNCTION public.social_avatar_url(p_user_id uuid) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT pr.avatar_url FROM public.profiles pr
+  WHERE pr.id = p_user_id
+    AND public.social_is_member(p_user_id)
+    AND NOT public.social_is_blocked(p_user_id);
+$function$;
+
+-- Counts only: who follows whom stays visible to the two people involved.
+CREATE OR REPLACE FUNCTION public.social_follow_counts(p_user_id uuid)
+RETURNS TABLE (follower_count int, following_count int)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT
+    (SELECT COUNT(*)::int FROM public.social_follows
+      WHERE followee_id = p_user_id AND status = 'accepted'),
+    (SELECT COUNT(*)::int FROM public.social_follows
+      WHERE follower_id = p_user_id AND status = 'accepted')
+  WHERE p_user_id = authenticated_user_id()
+     OR (public.social_is_member(authenticated_user_id())
+         AND public.social_is_member(p_user_id)
+         AND NOT public.social_is_blocked(p_user_id));
+$function$;
+
+CREATE POLICY select_policy ON public.social_profiles FOR SELECT USING (
+  user_id = authenticated_user_id()
+  -- So the person who blocked or muted someone can see who that is and undo
+  -- it. A mute does not get past the other person's block.
+  OR EXISTS (SELECT 1 FROM public.social_blocks b
+              WHERE b.user_id = authenticated_user_id()
+                AND b.target_id = social_profiles.user_id
+                AND (b.kind = 'block'
+                     OR NOT public.social_is_blocked(b.target_id)))
+  OR (public.social_is_member(authenticated_user_id())
+      AND NOT public.social_is_blocked(user_id)
+      AND (NOT public.social_is_child(user_id)
+           OR public.social_has_family_grant(user_id)))
+);
+CREATE POLICY insert_policy ON public.social_profiles FOR INSERT
+  WITH CHECK (user_id = authenticated_user_id());
+CREATE POLICY update_policy ON public.social_profiles FOR UPDATE
+  USING (user_id = authenticated_user_id())
+  WITH CHECK (user_id = authenticated_user_id());
+CREATE POLICY delete_policy ON public.social_profiles FOR DELETE
+  USING (user_id = authenticated_user_id());
+
+-- A follow is the follower's request; only the person followed can accept it.
+CREATE POLICY select_policy ON public.social_follows FOR SELECT USING (
+  authenticated_user_id() IN (follower_id, followee_id)
+);
+CREATE POLICY insert_policy ON public.social_follows FOR INSERT WITH CHECK (
+  follower_id = authenticated_user_id()
+  AND public.social_is_member(follower_id)
+  AND public.social_is_member(followee_id)
+  AND NOT public.social_is_blocked(followee_id)
+  AND NOT public.social_is_child(follower_id)
+  AND NOT public.social_is_child(followee_id)
+  AND (status = 'pending' OR public.social_allows_open_follow(followee_id))
+);
+CREATE POLICY update_policy ON public.social_follows FOR UPDATE
+  USING (followee_id = authenticated_user_id())
+  WITH CHECK (followee_id = authenticated_user_id());
+CREATE POLICY delete_policy ON public.social_follows FOR DELETE USING (
+  authenticated_user_id() IN (follower_id, followee_id)
+);
+
+CREATE POLICY owner_policy ON public.social_blocks FOR ALL
+  USING (user_id = authenticated_user_id())
+  WITH CHECK (user_id = authenticated_user_id());
+
+CREATE POLICY select_policy ON public.social_posts FOR SELECT USING (
+  public.social_post_row_visible(user_id, audience, hidden_at)
+);
+CREATE POLICY insert_policy ON public.social_posts FOR INSERT WITH CHECK (
+  user_id = authenticated_user_id()
+  AND public.social_is_member(user_id)
+  AND (audience IN ('family', 'private') OR NOT public.social_is_child(user_id))
+  AND (repost_of IS NULL OR public.can_repost_social_post(repost_of))
+);
+CREATE POLICY update_policy ON public.social_posts FOR UPDATE
+  USING (user_id = authenticated_user_id())
+  WITH CHECK (
+    user_id = authenticated_user_id()
+    AND (audience IN ('family', 'private') OR NOT public.social_is_child(user_id))
+  );
+CREATE POLICY delete_policy ON public.social_posts FOR DELETE
+  USING (user_id = authenticated_user_id());
+
+CREATE POLICY select_policy ON public.social_post_attachments FOR SELECT
+  USING (public.can_view_social_post(post_id));
+CREATE POLICY modify_policy ON public.social_post_attachments FOR ALL
+  USING (public.social_owns_post(post_id))
+  WITH CHECK (public.social_owns_post(post_id));
+
+CREATE POLICY select_policy ON public.social_post_photos FOR SELECT
+  USING (public.can_view_social_post(post_id));
+CREATE POLICY modify_policy ON public.social_post_photos FOR ALL
+  USING (public.social_owns_post(post_id))
+  WITH CHECK (public.social_owns_post(post_id));
+
+CREATE POLICY select_policy ON public.social_comments FOR SELECT USING (
+  public.can_view_social_post(post_id)
+  AND (user_id = authenticated_user_id()
+       OR (hidden_at IS NULL AND NOT public.social_is_blocked(user_id)))
+);
+CREATE POLICY insert_policy ON public.social_comments FOR INSERT WITH CHECK (
+  user_id = authenticated_user_id()
+  AND public.social_is_member(user_id)
+  AND public.can_view_social_post(post_id)
+);
+CREATE POLICY update_policy ON public.social_comments FOR UPDATE
+  USING (user_id = authenticated_user_id())
+  WITH CHECK (user_id = authenticated_user_id());
+-- The writer, or the author of the post it is on.
+CREATE POLICY delete_policy ON public.social_comments FOR DELETE USING (
+  user_id = authenticated_user_id() OR public.social_owns_post(post_id)
+);
+
+CREATE POLICY select_policy ON public.social_likes FOR SELECT USING (
+  public.can_view_social_post(post_id) AND NOT public.social_is_blocked(user_id)
+);
+CREATE POLICY insert_policy ON public.social_likes FOR INSERT WITH CHECK (
+  user_id = authenticated_user_id()
+  AND public.social_is_member(user_id)
+  AND public.can_view_social_post(post_id)
+);
+CREATE POLICY delete_policy ON public.social_likes FOR DELETE
+  USING (user_id = authenticated_user_id());
+
+CREATE POLICY owner_policy ON public.social_saves FOR ALL
+  USING (user_id = authenticated_user_id())
+  WITH CHECK (
+    user_id = authenticated_user_id() AND public.can_view_social_post(post_id)
+  );
+
+-- Written by the person who acted; read, marked read and removed by the person
+-- told. The actor may also remove their own (an unlike, a withdrawn request).
+CREATE POLICY select_policy ON public.social_notifications FOR SELECT USING (
+  authenticated_user_id() IN (user_id, actor_id)
+);
+CREATE POLICY insert_policy ON public.social_notifications FOR INSERT WITH CHECK (
+  actor_id = authenticated_user_id()
+  AND user_id <> actor_id
+  AND NOT public.social_is_blocked(user_id)
+);
+CREATE POLICY update_policy ON public.social_notifications FOR UPDATE
+  USING (user_id = authenticated_user_id())
+  WITH CHECK (user_id = authenticated_user_id());
+CREATE POLICY delete_policy ON public.social_notifications FOR DELETE USING (
+  authenticated_user_id() IN (user_id, actor_id)
+);
+
+-- Admins read and resolve reports through the server's owner pool.
+CREATE POLICY select_policy ON public.social_reports FOR SELECT
+  USING (reporter_id = authenticated_user_id());
+CREATE POLICY insert_policy ON public.social_reports FOR INSERT
+  WITH CHECK (reporter_id = authenticated_user_id() AND status = 'open');
+
+-- =============================================================================
+-- Achievements (owner-read, server-write)
+--
+-- A person reads their own XP and badges; a family delegate never does, so
+-- every check uses authenticated_user_id(). Only the server's owner pool
+-- writes, so nobody can award themselves anything: the app role gets no write
+-- policy.
+-- =============================================================================
+CREATE POLICY select_policy ON public.xp_profile FOR SELECT TO PUBLIC
+USING (user_id = authenticated_user_id());
+CREATE POLICY select_policy ON public.xp_daily FOR SELECT TO PUBLIC
+USING (user_id = authenticated_user_id());
+CREATE POLICY select_policy ON public.xp_weekly FOR SELECT TO PUBLIC
+USING (user_id = authenticated_user_id());
+CREATE POLICY select_policy ON public.xp_bests FOR SELECT TO PUBLIC
+USING (user_id = authenticated_user_id());
+CREATE POLICY select_policy ON public.user_badges FOR SELECT TO PUBLIC
+USING (user_id = authenticated_user_id());
+CREATE POLICY select_policy ON public.xp_leaderboard_members FOR SELECT TO PUBLIC
+USING (user_id = authenticated_user_id());
+-- The project's own limited-time awards: the same for everyone signed in.
+CREATE POLICY select_policy ON public.award_events FOR SELECT TO PUBLIC
+USING (authenticated_user_id() IS NOT NULL);
+-- Internal to the score job and its triggers.
+CREATE POLICY deny_all_policy ON public.xp_score_queue FOR ALL TO PUBLIC USING (false) WITH CHECK (false);
+
+-- The only way to see anyone else's XP: the people who joined, to someone who
+-- joined, acting as themselves. It returns names and points, never an id.
+CREATE OR REPLACE FUNCTION public.xp_leaderboard(p_from date, p_to date)
+RETURNS TABLE(handle text, total_xp integer, period_xp integer, is_me boolean)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  SELECT m.handle::text,
+         COALESCE(p.total_xp, 0),
+         COALESCE((SELECT SUM(d.xp + d.quest_xp) FROM public.xp_daily d
+                    WHERE d.user_id = m.user_id AND d.day BETWEEN p_from AND p_to), 0)::integer,
+         m.user_id = authenticated_user_id()
+    FROM public.xp_leaderboard_members m
+    JOIN public."user" u ON u.id = m.user_id AND u.banned IS NOT TRUE
+    LEFT JOIN public.xp_profile p ON p.user_id = m.user_id
+   WHERE current_user_id() = authenticated_user_id()
+     AND EXISTS (SELECT 1 FROM public.xp_leaderboard_members me
+                  WHERE me.user_id = authenticated_user_id() AND NOT me.hidden)
+     AND NOT public.social_is_child(authenticated_user_id())
+     AND NOT m.hidden
+     AND NOT public.social_is_child(m.user_id)
+     AND NOT public.social_is_blocked(m.user_id);
+$function$;
+
+-- The one thing a member changes on their own board row: hidden while the
+-- feature is off on every app. The app role cannot write the table itself.
+CREATE OR REPLACE FUNCTION public.xp_set_leaderboard_hidden(p_hidden boolean)
+RETURNS void
+LANGUAGE sql VOLATILE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+  UPDATE public.xp_leaderboard_members
+     SET hidden = p_hidden
+   WHERE user_id = authenticated_user_id()
+     AND current_user_id() = authenticated_user_id()
+     AND hidden <> p_hidden;
+$function$;

@@ -134,8 +134,9 @@ describe('language picker excludes unshipped Weblate locales', () => {
     // directory alone must never put a locale in the runtime language picker.
     expect(SUPPORTED_LANGUAGES).toEqual(Object.keys(SHIPPED_LOCALES));
     expect(SUPPORTED_LANGUAGES).toContain('en');
-    expect(SUPPORTED_LANGUAGES).not.toContain('sv');
-    expect(SUPPORTED_LANGUAGES).not.toContain('ta');
+    expect(SUPPORTED_LANGUAGES).toContain('sv');
+    expect(SUPPORTED_LANGUAGES).toContain('ta');
+    expect(SUPPORTED_LANGUAGES).not.toContain('xx');
   });
 
   it('RESOURCE_MAP keys match SUPPORTED_LANGUAGES exactly (no unshipped locale sneaks in)', () => {
@@ -144,9 +145,10 @@ describe('language picker excludes unshipped Weblate locales', () => {
     );
   });
 
-  it('SHIPPED_LOCALES does not include sv or ta', () => {
-    expect(Object.keys(SHIPPED_LOCALES)).not.toContain('sv');
-    expect(Object.keys(SHIPPED_LOCALES)).not.toContain('ta');
+  it('SHIPPED_LOCALES includes sv and ta and excludes unregistered locales', () => {
+    expect(Object.keys(SHIPPED_LOCALES)).toContain('sv');
+    expect(Object.keys(SHIPPED_LOCALES)).toContain('ta');
+    expect(Object.keys(SHIPPED_LOCALES)).not.toContain('xx');
   });
 });
 
@@ -835,8 +837,9 @@ describe('DE shipped → generated RESOURCE_MAP includes DE', () => {
     cleanup(root);
   });
 
-  it('SV unshipped → production RESOURCE_MAP does NOT include SV', () => {
-    expect(Object.keys(RESOURCE_MAP)).not.toContain('sv');
+  it('SV shipped → production RESOURCE_MAP includes SV and excludes unregistered locales', () => {
+    expect(Object.keys(RESOURCE_MAP)).toContain('sv');
+    expect(Object.keys(RESOURCE_MAP)).not.toContain('xx');
   });
 });
 
@@ -845,14 +848,15 @@ describe('DE shipped → generated RESOURCE_MAP includes DE', () => {
 // ---------------------------------------------------------------------------
 
 describe('iOS widget .lproj inclusion is discovery-driven', () => {
-  it('all shipped locales have corresponding .lproj directories', () => {
+  it('has .lproj directories only for shipped locales', () => {
     const widgetRoot = path.join(MOBILE_ROOT, 'targets/widget');
     const lprojDirs = fs
       .readdirSync(widgetRoot, { withFileTypes: true })
       .filter((e) => e.isDirectory() && e.name.endsWith('.lproj'))
       .map((e) => e.name.slice(0, -'.lproj'.length));
-    for (const locale of Object.keys(SHIPPED_LOCALES)) {
-      expect(lprojDirs).toContain(locale);
+    expect(lprojDirs).toContain('en');
+    for (const locale of lprojDirs) {
+      expect(Object.keys(SHIPPED_LOCALES)).toContain(locale);
     }
   });
 

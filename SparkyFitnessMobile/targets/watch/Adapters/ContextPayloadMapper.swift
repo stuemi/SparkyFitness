@@ -765,6 +765,7 @@ enum ContextPayloadMapper {
                 imageCount: intValue(raw["imageCount"]),
                 muscle: raw["muscle"] as? String,
                 perSide: raw["perSide"] as? Bool,
+                countReps: raw["countReps"] as? Bool,
                 sets: sets
             )
         }
@@ -784,7 +785,9 @@ enum ContextPayloadMapper {
             startedAt: startedAt,
             armedAt: isoDate(from: payload["armedAt"]),
             capEndsAt: isoDate(from: payload["capEndsAt"]),
-            fromPreset: payload["fromPreset"] as? Bool
+            fromPreset: payload["fromPreset"] as? Bool,
+            splitClock: payload["splitClock"] as? Bool,
+            splitStartedAt: isoDate(from: payload["splitStartedAt"])
         )
     }
 
@@ -825,6 +828,13 @@ enum ContextPayloadMapper {
         return timers
     }
 
+    /// Split clock: when the phone says the part still to do began. Nil from a
+    /// phone that does not send it.
+    static func partStartedAt(from payload: [String: Any]) -> Date? {
+        guard let ms = doubleValue(payload["partStartedAt"]) else { return nil }
+        return Date(timeIntervalSince1970: ms / 1000)
+    }
+
     /// Current weight/reps targets for the live session's sets. `revision`
     /// is a JS millisecond timestamp, read as a Double: `Int` is 32-bit on
     /// arm64_32 watches and cannot hold it.
@@ -846,7 +856,8 @@ enum ContextPayloadMapper {
                 reps: doubleValue(raw["targetReps"]),
                 durationSec: intValue(raw["targetDurationSec"]),
                 previousDurationSec: intValue(raw["previousDurationSec"]),
-                distanceKm: doubleValue(raw["targetDistanceKm"])
+                distanceKm: doubleValue(raw["targetDistanceKm"]),
+                repsTyped: raw["repsTyped"] as? Bool
             )
         }
         // Sets already logged on the phone. Absent from an older phone build.

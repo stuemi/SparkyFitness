@@ -40,7 +40,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -54,7 +54,7 @@ jobs:
       # Only the files the update script rewrites. The PR job commits nothing
       # else, and the merge checks the PR changes nothing else.
       - name: Upload the hashes
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nix-hashes
           path: |
@@ -74,20 +74,20 @@ jobs:
       contents: read
     steps:
       - name: Checkout code
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # create-pull-request authenticates through its token input.
           persist-credentials: false
 
       - name: Download the hashes
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nix-hashes
           path: nix
 
       - name: Create SparkyFitness-Sync token
         id: app_token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           # The app's Client ID is not secret, so it lives here, not in a secret.
           client-id: Iv23lizuGhwaizMxrvDT
@@ -98,7 +98,7 @@ jobs:
 
       - name: Create Pull Request
         id: pr
-        uses: peter-evans/create-pull-request@c5a7806660adbe173f04e3e038b0ccdcd758773c # v6.1.0
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.app_token.outputs.token }}
           # Only the two hash files. This PR merges past main's review rule.
@@ -125,7 +125,7 @@ jobs:
       # "closed" means the hashes already match main and the PR was closed.
       - name: Merge
         if: steps.pr.outputs.pull-request-number != '' && steps.pr.outputs.pull-request-operation != 'closed'
-        uses: ./.github/actions/merge-automation-pr
+        uses: $/.github/actions/merge-automation-pr
         with:
           token: ${{ steps.app_token.outputs.token }}
           repository: ${{ github.repository }}

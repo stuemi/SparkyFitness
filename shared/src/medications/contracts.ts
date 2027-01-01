@@ -206,6 +206,9 @@ export interface MedicationEntry {
   med_name_snapshot: string | null;
   dose_amount_snapshot: number | null;
   dose_unit_snapshot: string | null;
+  /** Strength of one unit when the dose was logged. Absent from an older server. */
+  strength_value_snapshot?: number | null;
+  strength_unit_snapshot?: string | null;
   notes: string | null;
   source: string;
   /**
@@ -254,6 +257,24 @@ export interface UpdateMedicationEntryInput {
   entry_date?: string | null;
   notes?: string | null;
   custom_fields?: Record<string, unknown> | null;
+  /**
+   * The status this caller observed before writing. The server rechecks it at
+   * commit time and answers 409 when the row moved on, so a batch action can
+   * never overwrite a decision recorded after the read. Omit for writers
+   * that did not read the row first.
+   */
+  expected_status?: MedicationEntryStatus;
+  /**
+   * The entry_date this caller observed; rechecked at commit time so a row
+   * moved to another day cannot be written through a stale read.
+   */
+  expected_entry_date?: string | null;
+  /**
+   * The schedule_id this caller observed (null for schedule-less entries);
+   * rechecked at commit time so a re-attributed row cannot be overwritten
+   * through a stale read.
+   */
+  expected_schedule_id?: string | null;
 }
 
 export interface ListMedicationsOptions {

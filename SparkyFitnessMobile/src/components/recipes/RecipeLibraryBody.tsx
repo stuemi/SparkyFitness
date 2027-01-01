@@ -8,13 +8,19 @@ import {
   recipeTagChips,
   type RecipeLibraryFilter,
 } from '@workspace/shared';
+import { useMobileFeatures } from '../../hooks/useMobileFeatures';
 import Button from '../ui/Button';
 import Icon from '../Icon';
 import RouteChip from '../RouteChip';
 import StatusView from '../StatusView';
-import ServerGate from '../ServerGate';
+import OfflineBanner from '../OfflineBanner';
+import ServerGate, { ServerStatusView } from '../ServerGate';
 import LibrarySearchBar from '../LibrarySearchBar';
 import { useActiveWorkoutBarPadding } from '../ActiveWorkoutBar';
+import {
+  useHideTabBarOnScroll,
+  useShowTabBarOnChange,
+} from '../../hooks/useHideTabBarOnScroll';
 import RecipeLibraryCard from './RecipeLibraryCard';
 import {
   useFavorites,
@@ -40,7 +46,11 @@ interface RecipeLibraryBodyProps {
   onImportSource: () => void;
   /** Shown above the search bar (the tab's title and actions). */
   listHeader?: ReactElement | null;
-  /** Let the system adjust the insets under a native bar (native tabs). */
+  /**
+   * The page runs under a native bar (native tabs). Everything then scrolls in
+   * one list, because the system only insets a scroll view: anything placed
+   * above it lands under the bar, which takes its taps.
+   */
   automaticInsets?: boolean;
   /** Room the tab bar or the workout bar takes below the list. */
   activeWorkoutBarContext?: 'stack' | 'tabs';
@@ -66,7 +76,9 @@ export default function RecipeLibraryBody({
   activeWorkoutBarContext = 'stack',
 }: RecipeLibraryBodyProps) {
   const { t } = useTranslation();
+  const showRecipeBook = useMobileFeatures().isEnabled('recipeBook');
   const insets = useSafeAreaInsets();
+  const onTabBarScroll = useHideTabBarOnScroll();
   const activeWorkoutBarPadding = useActiveWorkoutBarPadding(
     activeWorkoutBarContext
   );
@@ -105,13 +117,19 @@ export default function RecipeLibraryBody({
   );
   const tagChips = useMemo(() => recipeTagChips(meals), [meals]);
   const filteredMeals = useMemo(
-    () => filterRecipeLibrary(ownedMeals, filter, mealToPerServingNutrition),
-    [ownedMeals, filter]
+    () =>
+      showRecipeBook
+        ? filterRecipeLibrary(ownedMeals, filter, mealToPerServingNutrition)
+        : ownedMeals,
+    [ownedMeals, filter, showRecipeBook]
   );
   const isLoading = isSearchActive
     ? isSearching && searchResults.length === 0
     : isMealsLoading;
   const isError = isSearchActive ? isSearchError : isMealsError;
+  useShowTabBarOnChange(
+    `${isLoading}|${isError}|${searchText}|${ownershipFilter}|${filterKey(filter)}`
+  );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -147,7 +165,14 @@ export default function RecipeLibraryBody({
   ];
   const selectedKey = filterKey(filter);
 
-  const importCard = isConnected ? (
+  // The standalone Mealie ingredient importer also works with ordinary meals.
+  const importCard = !isConnected ? null : !showRecipeBook ? (
+    <Button variant="secondary" className="mx-4 my-2" onPress={onImportMealie}>
+      {t('recipes.library.importMealie', {
+        defaultValue: 'Import Mealie ingredients',
+      })}
+    </Button>
+  ) : (
     <View className="mx-4 mb-3 gap-2 rounded-xl bg-surface p-4 shadow-sm">
       <View className="flex-row items-center gap-2">
         <Icon name="sparkles" size={18} color={accentColor} />
@@ -176,12 +201,12 @@ export default function RecipeLibraryBody({
         </Button>
       </View>
     </View>
-  ) : null;
+  );
 
   const header = (
     <View>
       {importCard}
-      {meals.length > 0 ? (
+      {showRecipeBook && meals.length > 0 ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -205,7 +230,7 @@ export default function RecipeLibraryBody({
   );
 
   const renderEmpty = () => {
-    if (filter.kind !== 'all' && ownedMeals.length > 0) {
+    if (showRecipeBook && filter.kind !== 'all' && ownedMeals.length > 0) {
       return (
         <StatusView
           inline
@@ -273,11 +298,13 @@ export default function RecipeLibraryBody({
     );
   };
 
-  const renderContent = () => {
+  // Shown in place of the meals while they load or when they fail to.
+  const renderStatus = () => {
     if (isLoading) {
       return (
         <StatusView
           loading
+          inline={automaticInsets}
           title={t('mealLibrary.loading', { defaultValue: 'Loading meals...' })}
         />
       );
@@ -286,6 +313,7 @@ export default function RecipeLibraryBody({
     if (isError) {
       return (
         <StatusView
+          inline={automaticInsets}
           icon="alert-circle"
           iconTone="danger"
           iconSize={64}
@@ -311,52 +339,93 @@ export default function RecipeLibraryBody({
       );
     }
 
-    return (
-      <FlatList
-        data={filteredMeals}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <RecipeLibraryCard
-            meal={item}
-            isFavorite={favoriteMealIds.has(item.id)}
-            onPress={() => onOpenMeal(item)}
-          />
-        )}
-        ListHeaderComponent={header}
-        ListEmptyComponent={renderEmpty}
-        keyboardShouldPersistTaps="handled"
-        contentInsetAdjustmentBehavior={automaticInsets ? 'automatic' : 'never'}
-        automaticallyAdjustsScrollIndicatorInsets={automaticInsets}
-        refreshControl={
+    return null;
+  };
+
+  const searchBar = canRead ? (
+    <LibrarySearchBar
+      value={searchText}
+      onChangeText={setSearchText}
+      placeholder={t('mealLibrary.search', {
+        defaultValue: 'Search meals...',
+      })}
+      isSearching={isSearching}
+    />
+  ) : null;
+
+  const renderList = ({
+    data,
+    listHeaderElement,
+    empty,
+  }: {
+    data: Meal[];
+    listHeaderElement: ReactElement;
+    empty: ReactElement;
+  }) => (
+    <FlatList
+      onScroll={activeWorkoutBarContext === 'tabs' ? onTabBarScroll : undefined}
+      scrollEventThrottle={16}
+      data={data}
+      keyExtractor={(item) => item.id}
+      renderItem={({ item }) => (
+        <RecipeLibraryCard
+          showRecipeBook={showRecipeBook}
+          meal={item}
+          isFavorite={favoriteMealIds.has(item.id)}
+          onPress={() => onOpenMeal(item)}
+        />
+      )}
+      ListHeaderComponent={listHeaderElement}
+      ListEmptyComponent={empty}
+      keyboardShouldPersistTaps="handled"
+      contentInsetAdjustmentBehavior={automaticInsets ? 'automatic' : 'never'}
+      automaticallyAdjustsScrollIndicatorInsets={automaticInsets}
+      refreshControl={
+        canRead ? (
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
             tintColor={accentColor}
           />
-        }
-        contentContainerStyle={{
-          paddingBottom: insets.bottom + activeWorkoutBarPadding + 16,
-          flexGrow: 1,
-        }}
-      />
-    );
-  };
+        ) : undefined
+      }
+      contentContainerStyle={{
+        paddingBottom: insets.bottom + activeWorkoutBarPadding + 16,
+        flexGrow: 1,
+      }}
+    />
+  );
+
+  const statusView = canRead ? renderStatus() : <ServerStatusView inline />;
+
+  if (automaticInsets) {
+    return renderList({
+      data: statusView ? [] : filteredMeals,
+      listHeaderElement: (
+        <>
+          {listHeader}
+          {searchBar}
+          {canRead && !isConnected ? <OfflineBanner /> : null}
+          {statusView ? importCard : header}
+        </>
+      ),
+      empty: statusView ?? renderEmpty(),
+    });
+  }
 
   return (
     <>
       {listHeader}
-      {canRead ? (
-        <LibrarySearchBar
-          value={searchText}
-          onChangeText={setSearchText}
-          placeholder={t('mealLibrary.search', {
-            defaultValue: 'Search meals...',
-          })}
-          isSearching={isSearching}
-        />
-      ) : null}
+      {searchBar}
       {isLoading || isError ? importCard : null}
-      <ServerGate offlineCapable>{renderContent()}</ServerGate>
+      <ServerGate offlineCapable>
+        {renderStatus() ??
+          renderList({
+            data: filteredMeals,
+            listHeaderElement: header,
+            empty: renderEmpty(),
+          })}
+      </ServerGate>
     </>
   );
 }

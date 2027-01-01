@@ -11035,6 +11035,17 @@ internal object WatchConnectivityHub {
           HeartRateRememberResult.RETRY_LATER -> return RouteOutcome.REJECTED
         }
       }
+      "liveReps" -> {
+        val reps = asDouble(payload["reps"]) ?: return RouteOutcome.CONSUMED
+        mod?.emitEvent(
+          "onLiveReps",
+          mapOf(
+            "sessionId" to (payload["sessionId"] as? String ?: ""),
+            "setId" to (payload["setId"] as? String ?: ""),
+            "reps" to reps
+          )
+        )
+      }
       "liveHeartRate" -> {
         val bpm = asDouble(payload["bpm"]) ?: return RouteOutcome.CONSUMED
         val at = asDouble(payload["at"]) ?: return RouteOutcome.CONSUMED
@@ -11248,6 +11259,19 @@ internal object WatchConnectivityHub {
         )
         if (mod != null) {
           mod.emitEvent("onRunEffort", event)
+        } else if (rawJson != null) {
+          return enqueuePendingOrConsume()
+        }
+      }
+      "bowelLog" -> {
+        val event = mutableMapOf<String, Any?>(
+          "clientId" to (payload["clientId"] as? String ?: ""),
+          "bristolType" to (asInt(payload["bristolType"]) ?: 0),
+          "at" to (asDouble(payload["at"]) ?: 0.0)
+        )
+        (payload["ownerId"] as? String)?.takeIf { it.isNotBlank() }?.let { event["ownerId"] = it }
+        if (mod != null) {
+          mod.emitEvent("onBowelLog", event)
         } else if (rawJson != null) {
           return enqueuePendingOrConsume()
         }
@@ -12055,6 +12079,7 @@ class WatchConnectivityModule : Module() {
       "onWaterIntake",
       "onWaterDelete",
       "onWaterTapCancel",
+      "onBowelLog",
       "onMedicationTaken",
       "onSetCompleted",
       "onSetUncompleted",
@@ -12063,6 +12088,7 @@ class WatchConnectivityModule : Module() {
       "onSetTimerStopped",
       "onHeartRateBatch",
       "onLiveHeartRate",
+      "onLiveReps",
       "onWorkoutEffort",
       "onWorkoutStop",
       "onWorkoutDiscard",

@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import type { GymMachineResponse, ShoeResponse } from '@workspace/shared';
 import { renderWithClient } from '../test-utils';
@@ -60,9 +61,10 @@ jest.mock('@/hooks/PlateInventory/usePlateInventory', () => ({
   useResetPlateInventoryMutation: () => ({ mutate: jest.fn() }),
 }));
 
+let mockWeightUnit = 'kg';
 jest.mock('@/contexts/PreferencesContext', () => ({
   usePreferences: () => ({
-    weightUnit: 'kg',
+    weightUnit: mockWeightUnit,
     distanceUnit: 'km',
     convertDistance: (value: number) => value,
   }),
@@ -219,6 +221,9 @@ describe('Shoes page', () => {
       brand: 'gym80',
       notes: 'Seat 4, low grip',
       image_url: null,
+      plate_loaded: false,
+      base_weight_kg: null,
+      weight_horns: 2,
       weight_stack: null,
       preset_count: 2,
       created_at: '2026-12-01T00:00:00.000Z',
@@ -298,6 +303,35 @@ describe('Shoes page', () => {
       expect(screen.getAllByText('Chest press').length).toBeGreaterThan(0);
     });
 
+    it('keeps a stored starting weight that was not edited, in lb', async () => {
+      mockWeightUnit = 'lbs';
+      mockUpdateMachine.mockResolvedValue({ id: 'machine-1' });
+      mockMachines = [machine({ plate_loaded: true, base_weight_kg: 68 })];
+      try {
+        renderWithClient(<EquipmentManager />);
+        openRowMenu();
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+        // 68 kg shows as 149.91 lb; only the name changes.
+        expect(await screen.findByDisplayValue('149.91')).toBeTruthy();
+        fireEvent.change(screen.getByLabelText('Name'), {
+          target: { value: 'Leg press' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() =>
+          expect(mockUpdateMachine).toHaveBeenCalledWith(
+            expect.objectContaining({
+              data: expect.objectContaining({
+                name: 'Leg press',
+                base_weight_kg: 68,
+              }),
+            })
+          )
+        );
+      } finally {
+        mockWeightUnit = 'kg';
+      }
+    });
+
     it('asks before deleting a machine', async () => {
       mockMachines = [machine({})];
       renderWithClient(<EquipmentManager />);
@@ -316,6 +350,76 @@ describe('Shoes page', () => {
       expect(
         screen.queryAllByRole('button', { name: /open menu/i })
       ).toHaveLength(0);
+    });
+
+    describe('fixed weights', () => {
+      const rack = (overrides: Partial<GymMachineResponse> = {}) =>
+        machine({
+          id: 'rack-1',
+          kind: 'fixed_weight',
+          name: 'Dumbbells rack 1',
+          label: null,
+          weight_stack: {
+            unit: 'kg',
+            ranges: [{ from: 7.5, step: 2.5, to: 50 }],
+            add_ons: [],
+          },
+          ...overrides,
+        });
+
+      it('lists them in their own section, not among the machines', () => {
+        mockMachines = [rack()];
+        renderWithClient(<EquipmentManager />);
+        expect(screen.getByText('Dumbbells rack 1')).toBeTruthy();
+        expect(screen.getByText('7.5–50 kg')).toBeTruthy();
+        expect(screen.getByText(/No machines yet/)).toBeTruthy();
+      });
+
+      it('saves a new set only once it has a name and weights', async () => {
+        mockCreateMachine.mockResolvedValue({ id: 'rack-new' });
+        renderWithClient(<EquipmentManager />);
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Add fixed weights' })
+        );
+        fireEvent.change(screen.getByLabelText('Name'), {
+          target: { value: ' Kettlebells ' },
+        });
+        const save = screen.getByRole('button', { name: 'Save' });
+        expect(save).toBeDisabled();
+        for (const [field, value] of [
+          ['From', '8'],
+          ['Step', '4'],
+          ['To', '32'],
+        ]) {
+          fireEvent.change(screen.getByLabelText(`Range 1: ${field}`), {
+            target: { value },
+          });
+        }
+        expect(screen.queryByText('Add-on weights')).toBeNull();
+        fireEvent.click(save);
+        await waitFor(() =>
+          expect(mockCreateMachine).toHaveBeenCalledWith({
+            kind: 'fixed_weight',
+            name: 'Kettlebells',
+            weight_stack: {
+              unit: 'kg',
+              ranges: [{ from: 8, step: 4, to: 32 }],
+              add_ons: [],
+            },
+          })
+        );
+      });
+
+      it('asks before deleting a set', () => {
+        mockMachines = [rack()];
+        renderWithClient(<EquipmentManager />);
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Delete Dumbbells rack 1' })
+        );
+        expect(mockDeleteMachine).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+        expect(mockDeleteMachine).toHaveBeenCalledWith('rack-1');
+      });
     });
 
     describe('machine photo', () => {
@@ -364,6 +468,33 @@ describe('Shoes page', () => {
         await waitFor(() => expect(mockCreateMachine).toHaveBeenCalled());
         expect(mockSetMachineImage).not.toHaveBeenCalled();
         expect(mockDeleteMachineImage).not.toHaveBeenCalled();
+      });
+
+      it('saves a plate-loaded machine with its starting weight in kg and horns', async () => {
+        renderWithClient(<EquipmentManager />);
+        fireEvent.click(screen.getByRole('button', { name: 'Add machine' }));
+        fireEvent.change(screen.getByLabelText('Name'), {
+          target: { value: 'Leg press' },
+        });
+        fireEvent.click(screen.getByRole('switch', { name: 'Plate loaded' }));
+        fireEvent.change(screen.getByLabelText(/Starting weight/), {
+          target: { value: '150' },
+        });
+        fireEvent.change(screen.getByLabelText('Weight horns you load'), {
+          target: { value: '1' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() =>
+          expect(mockCreateMachine).toHaveBeenCalledWith(
+            expect.objectContaining({
+              name: 'Leg press',
+              plate_loaded: true,
+              weight_horns: 1,
+            })
+          )
+        );
+        const sent = mockCreateMachine.mock.calls[0][0];
+        expect(sent.base_weight_kg).toBe(150);
       });
 
       it('saves a weight stack and previews its weights', async () => {

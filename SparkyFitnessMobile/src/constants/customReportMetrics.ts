@@ -25,7 +25,9 @@ const GROUP_ORDER: readonly MetricGroup[] = [
   'meditation',
   'food',
   'training',
+  'bloodPressure',
   'body',
+  'bowel',
 ];
 
 const EXTRA_METRIC_LABELS: Record<
@@ -77,14 +79,6 @@ const EXTRA_METRIC_LABELS: Record<
   bodyWater: (t) =>
     t('customReports.metrics.bodyWater', { defaultValue: 'Body water' }),
   bmr: (t) => t('customReports.metrics.bmr', { defaultValue: 'BMR' }),
-  systolic: (t) =>
-    t('customReports.metrics.systolic', {
-      defaultValue: 'Blood pressure (top number)',
-    }),
-  diastolic: (t) =>
-    t('customReports.metrics.diastolic', {
-      defaultValue: 'Blood pressure (bottom number)',
-    }),
   bloodGlucose: (t) =>
     t('customReports.metrics.bloodGlucose', { defaultValue: 'Blood glucose' }),
   bodyTemperature: (t) =>

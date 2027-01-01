@@ -171,6 +171,7 @@ describe('Demo Mode Infrastructure', () => {
       );
 
       const mockClient = {
+        getTransactionStatus: () => 'T',
         query: vi.fn().mockImplementation(async (sql: string) => {
           if (sql.includes('SELECT id, name FROM meal_types')) {
             return {
@@ -217,6 +218,7 @@ describe('Demo Mode Infrastructure', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } as any);
       const mockClient = {
+        getTransactionStatus: () => 'T',
         query: vi.fn().mockImplementation(async (sql: string) => {
           if (sql.includes('SELECT bio FROM profiles')) {
             return {
@@ -267,6 +269,7 @@ describe('Demo Mode Infrastructure', () => {
         'mock-demo-id'
       );
       const mockClient = {
+        getTransactionStatus: () => 'T',
         query: vi.fn().mockImplementation(async (sql: string) => {
           order.push(sql);
           if (sql.includes('RETURNING id')) {
@@ -299,6 +302,7 @@ describe('Demo Mode Infrastructure', () => {
       } as any);
 
       const mockClient = {
+        getTransactionStatus: () => 'T',
         query: vi.fn().mockImplementation(async (sql: string) => {
           if (sql.includes('SELECT bio FROM profiles')) {
             return {
@@ -438,6 +442,7 @@ describe('Demo Mode Infrastructure', () => {
 
   it('seeds 120 days by default and returns the food entry count', async () => {
     const mockClient = {
+      getTransactionStatus: () => 'T',
       query: vi.fn().mockImplementation(async (sql: string) => {
         if (sql.includes('SELECT count(*)::int AS count')) {
           return { rows: [{ count: 543 }] };
@@ -541,6 +546,7 @@ describe('Demo Mode Infrastructure', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any);
     const mockClient = {
+      getTransactionStatus: () => 'T',
       query: vi.fn().mockImplementation(async (sql: string) => {
         if (sql.includes('SELECT bio FROM profiles')) {
           return {
@@ -634,6 +640,7 @@ describe('Demo Mode Infrastructure', () => {
 
   it('clamps the requested sample-data days to the supported range', async () => {
     const mockClient = {
+      getTransactionStatus: () => 'T',
       query: vi.fn().mockImplementation(async (sql: string) => {
         if (sql.includes('SELECT count(*)::int AS count')) {
           return { rows: [{ count: 0 }] };
@@ -659,6 +666,7 @@ describe('Demo Mode Infrastructure', () => {
     // is the default state of every real account — never a licence to wipe one.
     function clientWithBio(bio: string | null) {
       return {
+        getTransactionStatus: () => 'T',
         query: vi.fn().mockImplementation(async (sql: string) => {
           if (sql.includes('SELECT bio FROM profiles')) {
             return { rows: [{ bio }] };
@@ -700,6 +708,7 @@ describe('Demo Mode Infrastructure', () => {
       vi.mocked(userRepository.findUserByEmail).mockResolvedValueOnce(null);
       vi.mocked(userRepository.createUser).mockResolvedValueOnce('demo-id');
       vi.mocked(poolManager.getSystemClient).mockResolvedValue({
+        getTransactionStatus: () => 'T',
         query: vi
           .fn()
           .mockImplementation(async (sql: string) =>
@@ -999,6 +1008,7 @@ describe('Demo Mode Infrastructure', () => {
 
     try {
       const makeClient = (failOnDelete = false) => ({
+        getTransactionStatus: () => 'T',
         query: vi.fn().mockImplementation(async (sql: string) => {
           if (sql.includes('SELECT id FROM food_entries')) {
             return { rows: [{ id: foodEntryId }] };

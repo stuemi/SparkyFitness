@@ -8,6 +8,7 @@ import UIKit
 // to read the laid-out views. Read-only: nothing here changes any view.
 public class SideBarMetricsModule: Module {
     private let watcher = OcclusionWatcher()
+    private var hideOnSwipeRequest = 0
 
     public func definition() -> ModuleDefinition {
         Name("SideBarMetrics")
@@ -60,9 +61,56 @@ public class SideBarMetricsModule: Module {
             }
         }
 
+        // UIKit's own "hide the header while swiping down the page", set on the
+        // navigation stack on screen. Every call also brings the header back.
+        // React Native Screens has no option for it.
+        Function("setHidesBarsOnSwipe") { (enabled: Bool) in
+            DispatchQueue.main.async {
+                self.hideOnSwipeRequest += 1
+                let request = self.hideOnSwipeRequest
+                SideBarMetricsModule.applyHidesBarsOnSwipe(enabled, reveal: true)
+                // A tab opened for the first time is not on screen yet, so
+                // look again once it is, unless a newer request came in.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    guard request == self.hideOnSwipeRequest else { return }
+                    SideBarMetricsModule.applyHidesBarsOnSwipe(enabled, reveal: false)
+                }
+            }
+        }
+
         AsyncFunction("occlusionRegions") { () -> [[String: Double]]? in
             return SideBarMetricsModule.occlusionRegionsNow()
         }.runOnQueue(.main)
+    }
+
+    static func applyHidesBarsOnSwipe(_ enabled: Bool, reveal: Bool) {
+        let windows = visibleWindows()
+        guard
+            let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first,
+            let root = window.rootViewController,
+            let navigation = innermostNavigationController(in: root)
+        else { return }
+        navigation.hidesBarsOnSwipe = enabled && !UIAccessibility.isVoiceOverRunning
+        if reveal {
+            navigation.setNavigationBarHidden(false, animated: true)
+        }
+    }
+
+    /// The current tab's own navigation stack: on screen and inside the app's
+    /// root stack, which is never matched. Stacks of other tabs have no window.
+    private static func innermostNavigationController(
+        in controller: UIViewController
+    ) -> UINavigationController? {
+        for child in controller.children {
+            if let found = innermostNavigationController(in: child) {
+                return found
+            }
+        }
+        guard let navigation = controller as? UINavigationController,
+              navigation.viewIfLoaded?.window != nil,
+              navigation.parent?.navigationController != nil
+        else { return nil }
+        return navigation
     }
 
     /// `UIView.reservedRegions(kind: .occlusion)` on the app window (iOS 27.1).
@@ -119,6 +167,13 @@ public class SideBarMetricsModule: Module {
         }
     }
 
+    /// Whether the system's bar runs down a side of the screen. Only then do the
+    /// header's buttons form a column that a live activity can push around.
+    static func hasVerticalBar() -> Bool {
+        let edge = verticalBarEdgeNow()
+        return edge == "leading" || edge == "trailing"
+    }
+
     /// Size of the window the regions are read from; changes on fold or rotation.
     static func primaryWindowSize() -> CGSize {
         let windows = visibleWindows()
@@ -144,7 +199,10 @@ public class SideBarMetricsModule: Module {
     static func headerColumnNow() -> (view: UIView, window: UIWindow)? { headerColumn() }
 
     /// The narrow glass group holding the header's bar buttons, with its window.
+    /// `nil` with a horizontal header: a lone round button there (the family
+    /// button) is just as narrow, but it is not a column.
     private static func headerColumn() -> (view: UIView, window: UIWindow)? {
+        guard hasVerticalBar() else { return nil }
         var found: (UIView, UIWindow)?
         func walk(_ v: UIView, in window: UIWindow) {
             if found != nil || v.isHidden || v.alpha < 0.01 { return }
@@ -530,6 +588,11 @@ final class OcclusionWatcher: NSObject {
         // done every frame. Only when it has lost its column is the view tree
         // walked to find the new one, and that walk is rationed to a few times a
         // second.
+        if ColumnMotionGuard.shared.isOnLiveColumn, !SideBarMetricsModule.hasVerticalBar() {
+            // Folded or rotated to a horizontal header: nothing to guard.
+            ColumnMotionGuard.shared.detach()
+            SideBarMetricsModule.abortCover()
+        }
         if !ColumnMotionGuard.shared.isOnLiveColumn, now - lastAttachCheck > 0.25 {
             lastAttachCheck = now
             if let (column, window) = SideBarMetricsModule.headerColumnNow() {
@@ -630,10 +693,20 @@ final class ColumnMotionGuard {
         }
     }
 
+    func detach() {
+        observations.removeAll()
+        pending = nil
+        column = nil
+        window = nil
+    }
+
     private var lastSnapshotAt: CFTimeInterval = 0
 
     private func changed(prior: Bool) {
         guard let column, let window, column.window === window else { return }
+        // A horizontal header slides away as the page scrolls. That is not a
+        // live activity, and a picture put over it would sit on the content.
+        guard SideBarMetricsModule.hasVerticalBar() else { return }
         let now = CACurrentMediaTime()
         if prior {
             // A fold or rotation changes the column hundreds of times in a few

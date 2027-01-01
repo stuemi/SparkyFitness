@@ -21,7 +21,11 @@ const route = {
 
 jest.mock('@react-navigation/native', () => {
   const actual = jest.requireActual('@react-navigation/native');
-  return { ...actual, useFocusEffect: (callback: () => void) => callback() };
+  const { useEffect } = jest.requireActual('react');
+  return {
+    ...actual,
+    useFocusEffect: (callback: () => void) => useEffect(callback, [callback]),
+  };
 });
 
 jest.mock('../../src/hooks', () => ({
@@ -61,6 +65,10 @@ jest.mock('../../src/components/ActiveWorkoutBar', () => ({
 jest.mock('../../src/services/nativeTabBarPreference', () => ({
   useNativeIOSTabsActive: () => false,
 }));
+
+jest.mock('../../src/services/shared/writebackAccount', () =>
+  require('../helpers/healthImportAccount')
+);
 
 jest.mock('../../src/services/storage', () => ({
   loadLastSyncedTime: jest.fn().mockResolvedValue(null),
@@ -127,7 +135,7 @@ describe('SettingsScreen Fasting row', () => {
     expect(queryByText('settings.rows.fasting')).toBeNull();
     // The rows around it stay.
     expect(getByText('settings.rows.cyclePregnancy')).toBeTruthy();
-    expect(getByText('settings.rows.addMenu')).toBeTruthy();
+    expect(getByText('settings.rows.workout')).toBeTruthy();
   });
 
   test('leaves the row out while disconnected', () => {

@@ -17,9 +17,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -141,6 +144,25 @@ class CheckInStore(private val context: Context) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
   var session: WearSessionTransport? = null
+
+  /**
+   * A movement tapped on the Bowel page. The transport keeps it until the phone
+   * takes it; the phone owns the write.
+   */
+  /** False when the tap was dropped: the phone has not named its server yet. */
+  fun logBowel(bristolType: Int): Boolean {
+    val ownerId = activeOwnerId() ?: return false
+    val clientId = UUID.randomUUID().toString()
+    val payload = OutboundPayloads.bowelLog(
+      clientId = clientId,
+      bristolType = bristolType,
+      atMs = System.currentTimeMillis(),
+      ownerId = ownerId
+    )
+    session?.sendMessageOrQueue(payload, "bowelLog")
+    Haptics.success()
+    return true
+  }
 
   private val _watchContext = MutableStateFlow(WatchContext.empty)
   val watchContext: StateFlow<WatchContext> = _watchContext.asStateFlow()
@@ -5313,6 +5335,9 @@ class WorkoutSessionStore(private val context: Context) {
 
   private val _elapsedSeconds = MutableStateFlow(0)
   val elapsedSeconds: StateFlow<Int> = _elapsedSeconds.asStateFlow()
+  /** The elapsed seconds at which the step on screen became current. */
+  private val _partStartSeconds = MutableStateFlow(0)
+  val partStartSeconds: StateFlow<Int> = _partStartSeconds.asStateFlow()
 
   private val _workoutStartedAtMs = MutableStateFlow<Long?>(null)
   val workoutStartedAtMs: StateFlow<Long?> = _workoutStartedAtMs.asStateFlow()
@@ -5612,7 +5637,19 @@ class WorkoutSessionStore(private val context: Context) {
     )
   }
 
-  private fun setStepIndex(index: Int, nowMs: Long = SystemClock.elapsedRealtime()) {
+  /** keepPart: the same set moved to another place, so its clock runs on. */
+  private fun setStepIndex(
+    index: Int,
+    nowMs: Long = SystemClock.elapsedRealtime(),
+    keepPart: Boolean = false
+  ) {
+    if (keepPart) {
+      // The baseline stays with the set.
+    } else if (index == 0) {
+      _partStartSeconds.value = 0
+    } else if (index != _stepIndex.value) {
+      _partStartSeconds.value = _elapsedSeconds.value
+    }
     _stepIndex.value = index
     observeTelemetryStep(nowMs)
   }
@@ -6218,11 +6255,85 @@ class WorkoutSessionStore(private val context: Context) {
     return RestRule.restAfter(step.toRestStepFacts(), all[nextIdx].toRestStepFacts())
   }
 
+  // ---- Counted reps (#2758) ----
+
+  private val _suggestedReps = MutableStateFlow<Map<String, Int>>(emptyMap())
+  val suggestedRepsFlow: StateFlow<Map<String, Int>> = _suggestedReps.asStateFlow()
+  /** Sets whose reps the phone changed after arming; the wrist leaves them. */
+  private val phoneRepsSetIds = mutableSetOf<String>()
+
+  /** The set whose wrist movement is being read now, or null. */
+  private val _countingSetId = MutableStateFlow<String?>(null)
+  val countingSetIdFlow: StateFlow<String?> = _countingSetId.asStateFlow()
+
+  fun setCountingSetId(setId: String?) {
+    _countingSetId.value = setId
+  }
+
+  fun isWorkoutPaused(): Boolean = _plan.value?.pausedAtMs != null
+
+  /** Drops a count that no longer covers the whole set. */
+  fun clearSuggestedReps(setId: String) {
+    if (!_suggestedReps.value.containsKey(setId)) return
+    _suggestedReps.value = _suggestedReps.value - setId
+    val step = currentStep?.takeIf { it.setId == setId } ?: return
+    _draftReps.value = (step.targetReps ?: 10.0).roundToInt()
+  }
+
+  /**
+   * The set whose reps the watch should be counting now: the open one, when the
+   * phone asked for counting and nobody has typed a number yet.
+   */
+  fun repCountingSetId(): String? {
+    if (_phase.value != Phase.ACTIVE_SET) return null
+    val step = currentStep ?: return null
+    if (step.timed || step.carry || isCompleted(step)) return null
+    if (_setValues.value[step.setId]?.reps != null) return null
+    val exercise = _plan.value?.exercises?.firstOrNull { it.exerciseEntryId == step.exerciseEntryId }
+    return if (exercise?.countReps == true) step.setId else null
+  }
+
+  /** The set to record and its movement: a swapped exercise is a new one. */
+  fun repCountingSetIds(): Flow<Pair<String, String>?> =
+    combine(
+      combine(_phase, _steps, _stepIndex, _completedSetIds, _setValues) { _, _, _, _, _ -> },
+      _plan
+    ) { _, _ -> repRecordingSetId()?.let { it to currentStep?.exerciseName.orEmpty() } }
+      .distinctUntilChanged()
+
+  /**
+   * The set to record now. Unlike counting, this includes the rest before it,
+   * so reps begun early are not lost.
+   */
+  fun repRecordingSetId(): String? {
+    if (_phase.value != Phase.ACTIVE_SET && _phase.value != Phase.REST) return null
+    val step = currentStep ?: return null
+    if (step.timed || step.carry || isCompleted(step)) return null
+    val exercise = _plan.value?.exercises?.firstOrNull { it.exerciseEntryId == step.exerciseEntryId }
+    return if (exercise?.countReps == true) step.setId else null
+  }
+
+  /** A counted number for the open set. It is only a suggestion: a typed number wins. */
+  fun suggestReps(reps: Int, setId: String) {
+    if (isLocalFinishPending || repCountingSetId() != setId || setId in phoneRepsSetIds) return
+    val planned = currentStep?.targetReps
+    if (planned != null && planned > 0 && reps > planned * 2 + 2) return
+    _suggestedReps.value = _suggestedReps.value + (setId to reps)
+    _draftReps.value = reps
+  }
+
+  /** True while the wrist is listening for this set and no number is typed. */
+  fun isCountingReps(countingSetId: String?, setId: String): Boolean =
+    countingSetId == setId && _setValues.value[setId]?.reps == null && setId !in phoneRepsSetIds
+
+  fun isRepsSuggested(setId: String): Boolean =
+    _setValues.value[setId]?.reps == null && _suggestedReps.value.containsKey(setId)
+
   fun valuesFor(step: WorkoutStep): SetValues {
     val override = _setValues.value[step.setId]
     return SetValues(
       weightKg = override?.weightKg ?: step.targetWeightKg,
-      reps = override?.reps ?: step.targetReps,
+      reps = override?.reps ?: _suggestedReps.value[step.setId]?.toDouble() ?: step.targetReps,
       durationSec = override?.durationSec ?: step.targetDurationSec,
       previousDurationSec = override?.previousDurationSec ?: step.previousDurationSec,
       distanceKm = override?.distanceKm ?: step.targetDistanceKm
@@ -6386,6 +6497,11 @@ class WorkoutSessionStore(private val context: Context) {
       targetOverrides = emptyMap()
     }
     val builtSteps = applyTargetOverrides(flattenSteps(normalizedIncoming))
+    // A swapped exercise keeps its set ids; a count of the old movement must
+    // not follow them.
+    val names = builtSteps.associate { it.setId to it.exerciseName }
+    val swapped = _steps.value.filter { names[it.setId] != it.exerciseName }.map { it.setId }
+    _suggestedReps.value = _suggestedReps.value - swapped.toSet()
     _steps.value = builtSteps
     demoStore?.prune(activeDemoKeys())
 
@@ -6406,6 +6522,8 @@ class WorkoutSessionStore(private val context: Context) {
       _restPausedRemaining.value = null
       clearPendingRpeQueue()
       _setValues.value = emptyMap()
+      _suggestedReps.value = emptyMap()
+      phoneRepsSetIds.clear()
       completedSetIds.clear()
       wristLoggedSetIds.clear()
       phoneConfirmedSetIds.clear()
@@ -6425,6 +6543,7 @@ class WorkoutSessionStore(private val context: Context) {
       _prBannerSetId.value = null
       _activePrBanner.value = null
       _stepIndex.value = 0
+      _partStartSeconds.value = 0
       pendingLocalFinish = null
       pendingLocalFinishRef = null
       _localFinishStatus.value = LocalFinishStatus.NONE
@@ -6544,7 +6663,17 @@ class WorkoutSessionStore(private val context: Context) {
           if (firstOpen >= 0) firstOpen else builtSteps.size
         }
       }
-      setStepIndex(nextIdx)
+      val sameSet = keptIdx != null && keptIdx >= 0
+      // A set the wearer added on the watch gets its phone id in the same
+      // place: the part carries on instead of starting again.
+      val replacedWatchSet = !sameSet &&
+        prevStepId?.startsWith("watch_set_") == true &&
+        nextIdx == _stepIndex.value
+      setStepIndex(nextIdx, keepPart = sameSet || replacedWatchSet)
+      // Another set now at the same place starts its own part.
+      if (!sameSet && !replacedWatchSet && nextIdx > 0) {
+        _partStartSeconds.value = _elapsedSeconds.value
+      }
       syncLoggedOrder(builtSteps)
       // Cancel Get Ready if its set was removed or is no longer current.
       val grId = _getReadySetId.value
@@ -6636,8 +6765,16 @@ class WorkoutSessionStore(private val context: Context) {
     if (update.revision <= targetRevision) return
     targetRevision = update.revision
     targetOverrides = update.targets
+    val repsBefore = _steps.value.associate { it.setId to it.targetReps }
     val updatedSteps = applyTargetOverrides(flattenSteps(curPlan))
     _steps.value = updatedSteps
+    // Only a typed number is an edit; last time's reps arriving late are not.
+    val typedOnPhone = updatedSteps.filter {
+      val typed = update.targets[it.setId]?.repsTyped ?: (repsBefore[it.setId] != null)
+      it.setId in repsBefore && typed && it.targetReps != repsBefore[it.setId]
+    }.map { it.setId }
+    phoneRepsSetIds.addAll(typedOnPhone)
+    typedOnPhone.forEach { clearSuggestedReps(it) }
 
     // Reconcile completions while preserving in-flight wrist logs and pending unlogs
     val prevPhoneConfirmed = phoneConfirmedSetIds.toSet()
@@ -6817,9 +6954,25 @@ class WorkoutSessionStore(private val context: Context) {
       }
     }
 
+    // The phone knows when the part still to do truly began, which can be well
+    // before this update arrived. A part the wrist advanced keeps its own clock.
+    val phonePartStart = update.partStartedAtMs
+    if (
+      phonePartStart != null &&
+      phonePartStart != lastPhonePartStartedAtMs &&
+      curPlan.splitClock &&
+      (curStepBefore == null || curStepBefore.setId !in prevWristLogged)
+    ) {
+      val agoSec = max(0L, (System.currentTimeMillis() - phonePartStart) / 1000L).toInt()
+      _partStartSeconds.value = max(0, _elapsedSeconds.value - agoSec)
+    }
+    lastPhonePartStartedAtMs = phonePartStart
+
     checkAndCelebratePrs(update.prSetIds)
     seedDraftsForCurrentStep()
   }
+
+  private var lastPhonePartStartedAtMs: Long? = null
 
   private fun syncLoggedOrder(allSteps: List<WorkoutStep> = _steps.value) {
     _loggedSetOrder.value = LoggedSetOrder.synced(
@@ -8182,6 +8335,7 @@ class WorkoutSessionStore(private val context: Context) {
     _plan.value = null
     _steps.value = emptyList()
     _stepIndex.value = 0
+    _partStartSeconds.value = 0
     _completedSummary.value = null
     _workoutStartedAtMs.value = null
     _phase.value = Phase.IDLE
@@ -8234,6 +8388,7 @@ class WorkoutSessionStore(private val context: Context) {
     latestArmedAtBySession.clear()
     _steps.value = emptyList()
     _stepIndex.value = 0
+    _partStartSeconds.value = 0
     _completedSummary.value = null
     _workoutStartedAtMs.value = null
     _elapsedSeconds.value = 0
@@ -8248,6 +8403,7 @@ class WorkoutSessionStore(private val context: Context) {
     _completedSetIds.value = emptySet()
     _loggedSetOrder.value = emptyList()
     _setValues.value = emptyMap()
+    _suggestedReps.value = emptyMap()
     _phase.value = Phase.IDLE
     sensors?.stopWorkoutSensors(WorkoutSensorOwner.WORKOUT_SESSION, flush = false)
     sessionStartMonoMs = 0L
@@ -8335,6 +8491,7 @@ class WorkoutSessionStore(private val context: Context) {
     _plan.value = null
     _steps.value = emptyList()
     _stepIndex.value = 0
+    _partStartSeconds.value = 0
     _completedSummary.value = null
     _workoutStartedAtMs.value = null
     _phase.value = Phase.IDLE

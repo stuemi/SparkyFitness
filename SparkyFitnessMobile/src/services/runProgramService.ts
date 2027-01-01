@@ -26,6 +26,8 @@ import {
   customRunProgramsQueryKey,
   runProgramQueryKey,
   trainingCalendarRootQueryKey,
+  seasonPlanQueryKey,
+  workoutPlansRootQueryKey,
 } from '../hooks/queryKeys';
 import {
   adjustRunProgramRunning,
@@ -160,11 +162,14 @@ const freshProgram = async (): Promise<RunProgramResponse | null> => {
 
 const syncedToolCalls = new Set<string>();
 
-/** The assistant may have changed the program: drop the cached copy, once per tool call. */
+/** The assistant may have changed the program or the season: drop the cached copies, once per tool call. */
 export function syncAfterAssistantChange(toolCallId: string): void {
   if (syncedToolCalls.has(toolCallId)) return;
   syncedToolCalls.add(toolCallId);
   void queryClient.invalidateQueries({ queryKey: runProgramQueryKey });
+  void queryClient.invalidateQueries({ queryKey: seasonPlanQueryKey });
+  // Starting a season block can change the rotating plan's training days.
+  void queryClient.invalidateQueries({ queryKey: workoutPlansRootQueryKey });
 }
 
 /** The program being used, or null when none is chosen or it is switched off. */
@@ -320,7 +325,7 @@ export async function rateProgramWorkout(
 const clockNow = (): number => Date.now();
 
 /** The current program status, or null when none is active. */
-export function useRunProgram(): {
+export function useRunProgram(queryEnabled = true): {
   /** The program as the server holds it, including its logs, or null. */
   program: RunProgramResponse | null;
   /** The place in the program, even while it is switched off. */
@@ -342,11 +347,14 @@ export function useRunProgram(): {
   /** What the last two rated workouts say about pace: ease off, move on or neither. */
   effortSuggestion: EffortSuggestion | null;
   loaded: boolean;
+  /** Whether reading it failed. */
+  isError: boolean;
   refetch: () => Promise<unknown>;
 } {
-  const { data, isSuccess, refetch } = useQuery({
+  const { data, isSuccess, isError, refetch } = useQuery({
     queryKey: runProgramQueryKey,
     queryFn: load,
+    enabled: queryEnabled,
     // Always re-read on opening a screen: the assistant may have changed it.
     staleTime: 0,
   });
@@ -372,6 +380,7 @@ export function useRunProgram(): {
       ? suggestFromEffort(data.effort_log, data.next_index)
       : null,
     loaded: isSuccess,
+    isError,
     refetch,
   };
 }

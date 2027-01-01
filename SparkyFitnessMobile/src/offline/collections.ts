@@ -26,6 +26,10 @@ export const CACHE_COLLECTIONS = {
   /** Single documents: the account's preferences, plate inventory. */
   preferences: 'preferences',
   plateInventory: 'plate_inventory',
+  /** The bar or machine each exercise uses (one document). */
+  exerciseEquipmentLinks: 'exercise_equipment_links',
+  /** Rep counting movement guides (one document). */
+  movementGuides: 'movement_guides',
   /** The shopping list as last loaded (one document). */
   shoppingList: 'shopping_list',
   profile: 'profile',
@@ -63,6 +67,8 @@ export const CACHE_COLLECTIONS = {
   immunizations: 'immunizations',
   /** Routines with due/done/streak state, keyed by YYYY-MM-DD. */
   routines: 'routines',
+  /** Achievements: `status`, `overview`, `history` and `events`. */
+  achievements: 'achievements',
   /** The person's saved custom reports (one document). */
   customReports: 'custom_reports',
   /** The person's medications, keyed `all` or `active`. */
@@ -89,12 +95,16 @@ export const CACHE_COLLECTIONS = {
   symptomDay: 'symptom_day',
   /** Symptom definitions, ongoing episodes, single entries and the like. */
   symptomOther: 'symptom_other',
+  /** A day's bowel movement summary, keyed by YYYY-MM-DD. */
+  bowelDay: 'bowel_day',
   /** A day marked symptom-free, keyed by YYYY-MM-DD. */
   symptomFreeDay: 'symptom_free_day',
   /** Journal lists, stats and prompts, keyed by what was asked. */
   journal: 'journal',
   /** The person's feature switches (one document). */
   featureChoices: 'feature_choices',
+  /** Which runner routines the person has added (one document). */
+  runnerRoutines: 'runner_routines',
   /** Markers the offline pack writes about itself. */
   pack: 'pack',
 } as const;

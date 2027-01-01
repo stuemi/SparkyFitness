@@ -3,6 +3,7 @@ import {
   isValidTimeZone,
   localDateToDay,
   todayInZone,
+  utcToLocalDateTimeInput,
 } from '@workspace/shared';
 import type { TFunction } from 'i18next';
 import type { EntryTimeFormat } from './entryTimeDisplay';
@@ -84,10 +85,10 @@ export const formatShortDate = (dateString: string, locale: string): string => {
 export const formatDateLabel = (
   dateString: string,
   t: TFunction,
-  locale: string
+  locale: string,
+  today: string = getTodayDate()
 ): string => {
   const normalized = normalizeDate(dateString);
-  const today = getTodayDate();
   if (normalized === today) return t('date.today', { defaultValue: 'Today' });
   if (normalized === addDays(today, -1))
     return t('date.yesterday', { defaultValue: 'Yesterday' });
@@ -205,3 +206,7 @@ export const weekdayOfDay = (dateString: string): number => {
   const [year, month, day] = dateString.split('-').map(Number);
   return new Date(year, month - 1, day).getDay();
 };
+
+/** The clock time now, as HH:mm in `timezone`. */
+export const nowTimeOfDay = (timezone: string): string =>
+  utcToLocalDateTimeInput(new Date().toISOString(), timezone).slice(11, 16);

@@ -41,6 +41,9 @@ const machine = {
   brand: 'gym80',
   notes: 'Seat 4',
   image_url: null,
+  plate_loaded: false,
+  base_weight_kg: null,
+  weight_horns: 2,
   preset_count: 1,
 } as GymMachineResponse;
 
@@ -72,6 +75,15 @@ beforeEach(() => {
 });
 
 describe('MachinesScreen (#3990)', () => {
+  it('leaves fixed weights to their own screen', () => {
+    mockMachines([
+      { ...machine, id: 'rack-1', kind: 'fixed_weight', name: 'Rack 1' },
+    ]);
+    renderScreen();
+    expect(screen.queryByText(/Rack 1/)).toBeNull();
+    expect(screen.getByText('No machines yet')).toBeTruthy();
+  });
+
   it('lists machines and opens one for editing', () => {
     mockMachines([machine]);
     renderScreen();

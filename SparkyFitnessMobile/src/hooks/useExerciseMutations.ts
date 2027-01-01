@@ -7,11 +7,13 @@ import { Alert } from 'react-native';
 import Toast from 'react-native-toast-message';
 import i18n from '../localization/i18n';
 import type {
+  CreateLoggedWorkoutRequest,
   CreatePresetSessionRequest,
   UpdatePresetSessionRequest,
 } from '@workspace/shared';
 import {
   createWorkout,
+  addLoggedWorkout,
   updateWorkout,
   deleteWorkout as deleteWorkoutApi,
   createExerciseEntry,
@@ -40,6 +42,8 @@ import {
   workoutPresetsQueryKey,
   exerciseHistoryQueryKey,
   exerciseStatsQueryKeyRoot,
+  exerciseAlternativesQueryKeyRoot,
+  exerciseEquipmentLinksQueryKey,
 } from './queryKeys';
 
 // Library/catalog mutations don't have an `entryDate`, so they cannot reuse
@@ -63,6 +67,18 @@ export function invalidateExerciseLibraryCaches(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: customReportDataQueryKeyRoot });
   void qc.invalidateQueries({ queryKey: exerciseHistoryQueryKey });
   void qc.invalidateQueries({ queryKey: exerciseStatsQueryKeyRoot });
+}
+
+/**
+ * After a change to the exercise equipment links or what they point at (a bar
+ * removed, a machine's plate loading switched): the server counts a linked
+ * bar or machine as equipment in the library filters and ranks exercise
+ * alternatives with it.
+ */
+export function invalidateEquipmentLinkCaches(qc: QueryClient) {
+  invalidateExerciseLibraryCaches(qc);
+  void qc.invalidateQueries({ queryKey: exerciseAlternativesQueryKeyRoot });
+  void qc.invalidateQueries({ queryKey: exerciseEquipmentLinksQueryKey });
 }
 
 function translateExerciseError(key: string, fallback: string): string {
@@ -265,6 +281,21 @@ export function useCreateWorkout(
     errorDefaultTitle: 'Failed to save workout',
   });
   return { createSession: mutate, ...rest };
+}
+
+export function useAddLoggedWorkout() {
+  const { mutate, ...rest } = useCrudMutation({
+    mutationFn: ({
+      entryId,
+      payload,
+    }: {
+      entryId: string;
+      payload: CreateLoggedWorkoutRequest;
+    }) => addLoggedWorkout(entryId, payload),
+    errorKey: 'exerciseMutations.errors.saveWorkout',
+    errorDefaultTitle: 'Failed to save workout',
+  });
+  return { addLogged: mutate, ...rest };
 }
 
 export function useUpdateWorkout(

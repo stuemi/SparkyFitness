@@ -17,6 +17,11 @@ export const COMPARE_GROUP_LABELS: Record<
   food: (t) => t('compareReport.groups.food', { defaultValue: 'Food' }),
   training: (t) =>
     t('compareReport.groups.training', { defaultValue: 'Training' }),
+  bowel: (t) => t('compareReport.groups.bowel', { defaultValue: 'Bowel' }),
+  bloodPressure: (t) =>
+    t('compareReport.groups.bloodPressure', {
+      defaultValue: 'Blood pressure',
+    }),
   body: (t) => t('compareReport.groups.body', { defaultValue: 'Body' }),
 };
 
@@ -77,6 +82,26 @@ export const COMPARE_METRIC_LABELS: Record<
     }),
   trainingLoad: (t) =>
     t('compareReport.metrics.trainingLoad', { defaultValue: 'Training load' }),
+  systolic: (t) =>
+    t('reports.custom.metrics.systolic', {
+      defaultValue: 'Blood pressure (top number)',
+    }),
+  diastolic: (t) =>
+    t('reports.custom.metrics.diastolic', {
+      defaultValue: 'Blood pressure (bottom number)',
+    }),
+  bowelMovements: (t) =>
+    t('compareReport.metrics.bowelMovements', {
+      defaultValue: 'Bowel movements',
+    }),
+  bristolAverage: (t) =>
+    t('compareReport.metrics.bristolAverage', {
+      defaultValue: 'Average Bristol type',
+    }),
+  cuffPulse: (t) =>
+    t('reports.custom.metrics.cuffPulse', {
+      defaultValue: 'Pulse (blood pressure cuff)',
+    }),
   weightTrend: (t) =>
     t('compareReport.metrics.weightTrend', { defaultValue: 'Weight trend' }),
   steps: (t) => t('compareReport.metrics.steps', { defaultValue: 'Steps' }),
